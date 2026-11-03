@@ -112,7 +112,7 @@ async fn test_connection_failure() {
         }
     }
     .remote_handle();
-    tokio::spawn(fut);
+    crate::utils::spawn(fut);
 
     let res = SessionBuilder::new().known_node_addr(addr).build().await;
     match res {

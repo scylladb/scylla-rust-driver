@@ -44,6 +44,16 @@ pub(crate) struct TaskHandle {
     _handle: Option<AbortOnDropHandle<()>>,
 }
 
+impl TaskHandle {
+    /// Wraps the handle of a task that no `BackgroundTasks` tracks. A stop
+    /// does not abort this task, but dropping the returned handle does.
+    pub(crate) fn untracked(handle: JoinHandle<()>) -> Self {
+        Self {
+            _handle: Some(AbortOnDropHandle::new(handle)),
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 struct Registry {
     stopped: bool,

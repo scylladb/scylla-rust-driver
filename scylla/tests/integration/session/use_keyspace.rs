@@ -359,7 +359,7 @@ async fn test_concurrent_use_keyspace_calls_are_serialized() {
         let session = Arc::new(session);
         let finish_order = Arc::new(Mutex::new(Vec::new()));
 
-        let first_call = tokio::spawn({
+        let first_call = crate::utils::spawn({
             let session = Arc::clone(&session);
             let finish_order = Arc::clone(&finish_order);
             let first_ks = first_ks.clone();

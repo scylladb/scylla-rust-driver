@@ -2049,6 +2049,11 @@ impl Connection {
         self.connect_address
     }
 
+    /// The background tasks of the session that opened this connection.
+    pub(crate) fn background_tasks(&self) -> &BackgroundTasks {
+        &self.config.background_tasks
+    }
+
     /// Makes this connection's keepaliver issue a keepalive (`OPTIONS`) request
     /// immediately, instead of waiting for the next `keepalive_interval` tick.
     ///

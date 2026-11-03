@@ -13,8 +13,6 @@ use futures::Stream;
 use slot_channel::{SlotReceiver, SlotSender, slot_channel};
 use std::result::Result;
 use thiserror::Error;
-use tokio::task::JoinHandle;
-use tokio_util::task::AbortOnDropHandle;
 use tracing::{Instrument, warn};
 use uuid::Uuid;
 
@@ -53,6 +51,7 @@ use crate::statement::PageSize;
 use crate::statement::StatementConfig;
 use crate::statement::prepared::{PartitionKey, PartitionKeyError, PreparedStatement};
 use crate::statement::unprepared::Statement;
+use crate::utils::background_tasks::TaskHandle;
 
 // Like std::task::ready!, but handles the whole stack of Poll<Option<Result<>>>.
 // If it matches Poll::Ready(Some(Ok(_))), then it returns the innermost value,
@@ -713,14 +712,14 @@ impl SingleConnectionPagingExecutor {
 #[derive(Debug)]
 struct PageReceiver {
     receiver: SlotReceiver<ResultNextPage>,
-    _worker: AbortOnDropHandle<()>,
+    _worker: TaskHandle,
 }
 
 impl PageReceiver {
-    fn new(receiver: SlotReceiver<ResultNextPage>, worker: JoinHandle<()>) -> Self {
+    fn new(receiver: SlotReceiver<ResultNextPage>, worker: TaskHandle) -> Self {
         Self {
             receiver,
-            _worker: AbortOnDropHandle::new(worker),
+            _worker: worker,
         }
     }
 }
@@ -1190,7 +1189,12 @@ If you are using this API, you are probably doing something wrong."
                         .query_remaining_pages(sender, page_query, routing_info, span_creator)
                         .await;
                 };
-                Some(PageReceiver::new(receiver, tokio::task::spawn(worker_task)))
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "A shutdown must not wait for a pager that the user does not read"
+                )]
+                let worker = TaskHandle::untracked(tokio::task::spawn(worker_task));
+                Some(PageReceiver::new(receiver, worker))
             }
         };
 
@@ -1389,7 +1393,12 @@ If you are using this API, you are probably doing something wrong."
                         .query_remaining_pages(sender, page_query, routing_info, span_creator)
                         .await;
                 };
-                Some(PageReceiver::new(receiver, tokio::task::spawn(worker_task)))
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "A shutdown must not wait for a pager that the user does not read"
+                )]
+                let worker = TaskHandle::untracked(tokio::task::spawn(worker_task));
+                Some(PageReceiver::new(receiver, worker))
             }
         };
 
@@ -1448,10 +1457,14 @@ If you are using this API, you are probably doing something wrong."
                 /* REMAINING PAGES */
                 let (sender, receiver) = slot_channel::<ResultNextPage>();
                 let parent_span = tracing::Span::current();
+                let connection = Arc::clone(&executor.connection);
                 let worker_task =
                     async move { executor.fetch_remaining_pages(state, sender).await }
                         .instrument(parent_span);
-                Some(PageReceiver::new(receiver, tokio::task::spawn(worker_task)))
+                // The driver uses this pager only for its own requests, on the
+                // control connection. Thus, the worker belongs to the session.
+                let worker = connection.background_tasks().spawn(worker_task);
+                Some(PageReceiver::new(receiver, worker))
             }
         };
 

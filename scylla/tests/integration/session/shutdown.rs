@@ -80,7 +80,7 @@ async fn start_writers(
             let session = Arc::clone(session);
             let insert = insert.clone();
             let (started_sender, started_receiver) = oneshot::channel();
-            let writer = tokio::spawn(async move {
+            let writer = crate::utils::spawn(async move {
                 let mut started_sender = Some(started_sender);
                 let mut completed = 0;
                 for ck in 0.. {

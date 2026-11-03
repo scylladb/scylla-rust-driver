@@ -508,7 +508,7 @@ async fn test_batch() {
     // the implicit auto trait propagation on batch will be such that the returned future is not Send (depending on
     // some lifetime for some unknown reason), so can't be spawned on tokio.
     // See https://github.com/scylladb/scylla-rust-driver/issues/599 for more details
-    tokio::spawn(async move {
+    crate::utils::spawn(async move {
         let values = (
             (1_i32, 2_i32, "abc"),
             (),

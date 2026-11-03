@@ -75,7 +75,7 @@ async fn run_coalescing_case(
         // Each future should issue more and more queries in the first poll
         let base = arithmetic_sequence_sum(batch_size);
         let session = Arc::clone(&session);
-        futs.push(tokio::task::spawn(async move {
+        futs.push(crate::utils::spawn(async move {
             let futs = (base..base + batch_size).map(|j| {
                 let session = &session;
                 async move {
