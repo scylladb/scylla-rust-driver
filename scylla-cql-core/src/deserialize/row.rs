@@ -8,8 +8,9 @@ use std::fmt::Display;
 use thiserror::Error;
 
 use super::value::DeserializeValue;
-use super::{DeserializationError, FrameSlice, TypeCheckError, make_error_replace_rust_name};
+use super::{DeserializationError, FrameSlice, TypeCheckError};
 use crate::frame::response::result::{ColumnSpec, ColumnType};
+use crate::utils::make_error_replace_rust_name;
 use crate::value::{CqlValue, Row};
 
 /// Represents a raw, unparsed column value.

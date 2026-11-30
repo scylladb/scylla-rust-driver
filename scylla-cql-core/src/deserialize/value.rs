@@ -15,12 +15,13 @@ use std::fmt::Display;
 
 use thiserror::Error;
 
-use super::{DeserializationError, FrameSlice, TypeCheckError, make_error_replace_rust_name};
+use super::{DeserializationError, FrameSlice, TypeCheckError};
 use crate::frame::frame_errors::LowLevelDeserializationError;
 use crate::frame::response::result::CollectionType;
 use crate::frame::response::result::UserDefinedType;
 use crate::frame::response::result::{ColumnType, NativeType};
 use crate::frame::types;
+use crate::utils::make_error_replace_rust_name;
 use crate::value::CqlVarintBorrowed;
 use crate::value::{
     Counter, CqlDate, CqlDecimal, CqlDecimalBorrowed, CqlDuration, CqlTime, CqlTimestamp,
