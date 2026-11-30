@@ -20,6 +20,7 @@ use crate::frame::{response::result::ColumnSpec, types::RawValue};
 use super::value::SerializeValue;
 use super::writers::WrittenCellProof;
 use super::{CellWriter, RowWriter, SerializationError};
+use crate::utils::make_error_replace_rust_name;
 
 /// Contains information needed to serialize a row.
 pub struct RowSerializationContext<'a> {
@@ -389,6 +390,24 @@ fn mk_ser_err_named(
         kind: kind.into(),
     })
 }
+
+make_error_replace_rust_name!(
+    /// Replaces the Rust type name in a [`BuiltinTypeCheckError`] wrapped inside
+    /// a [`SerializationError`] with the name of `RustT`.
+    pub(crate),
+    typck_error_replace_rust_name,
+    SerializationError,
+    BuiltinTypeCheckError
+);
+
+make_error_replace_rust_name!(
+    /// Replaces the Rust type name in a [`BuiltinSerializationError`] wrapped inside
+    /// a [`SerializationError`] with the name of `RustT`.
+    pub(crate),
+    ser_error_replace_rust_name,
+    SerializationError,
+    BuiltinSerializationError
+);
 
 /// Describes why type checking values for a statement failed.
 #[derive(Debug, Clone)]
