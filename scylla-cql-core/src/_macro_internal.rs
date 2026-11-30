@@ -34,6 +34,12 @@ pub use crate::serialize::value::{
 pub use crate::serialize::writers::WrittenCellProof;
 pub use crate::serialize::{CellValueBuilder, CellWriter, RowWriter, SerializationError};
 
+/// Replaces the Rust type name in an error returned by `DeserializeValue::type_check`
+/// with the name of `RustT`.
+pub fn value_typck_error_replace_rust_name<RustT>(err: TypeCheckError) -> TypeCheckError {
+    crate::deserialize::value::typck_error_replace_rust_name::<RustT>(err)
+}
+
 /// Replaces the Rust type name in an error returned by `SerializeValue`
 /// with the name of `RustT`.
 pub fn value_ser_error_replace_rust_name<RustT>(err: SerializationError) -> SerializationError {

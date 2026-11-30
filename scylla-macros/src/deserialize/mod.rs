@@ -2,6 +2,8 @@ use darling::{FromAttributes, FromField};
 use proc_macro2::Span;
 use syn::parse_quote;
 
+use crate::transparent::{TransparentField, TransparentStructAttrs};
+
 pub(crate) mod row;
 pub(crate) mod value;
 
@@ -43,6 +45,8 @@ struct StructDescForDeserialize<Attrs, Field> {
     name: syn::Ident,
     attrs: Attrs,
     fields: Vec<Field>,
+    // Set for a transparent struct, whose `fields` are empty.
+    transparent: Option<TransparentField>,
     constraint_trait: syn::Path,
     constraint_lifetimes: (syn::Lifetime, syn::Lifetime),
 
@@ -51,7 +55,7 @@ struct StructDescForDeserialize<Attrs, Field> {
 
 impl<Attrs, Field> StructDescForDeserialize<Attrs, Field>
 where
-    Attrs: FromAttributes + DeserializeCommonStructAttrs,
+    Attrs: FromAttributes + DeserializeCommonStructAttrs + TransparentStructAttrs,
     Field: FromField + DeserializeCommonFieldAttrs,
 {
     fn new(
@@ -64,17 +68,22 @@ where
         let macro_internal = attrs.macro_internal_path();
         let constraint_trait = parse_quote!(#macro_internal::#constraint_trait);
 
-        // TODO: support structs with unnamed fields.
-        // A few things to consider:
-        // - such support would necessarily require `enforce_order` and `skip_name_checks` attributes to be passed,
-        // - either:
-        //      - the inner code would have to represent unnamed fields differently and handle the errors differently,
-        //      - or we could use `.0, .1` or `0`, `1` as names for consecutive fields, making representation and error handling uniform.
-        let fields = crate::parser::parse_named_fields(input, trait_name)?
-            .named
-            .iter()
-            .map(Field::from_field)
-            .collect::<Result<_, _>>()?;
+        let transparent = TransparentField::new(input, &attrs)?;
+        let fields = match &transparent {
+            // The field's bound is added by `generate_impl`.
+            Some(_) => Vec::new(),
+            // TODO: support structs with unnamed fields.
+            // A few things to consider:
+            // - such support would necessarily require `enforce_order` and `skip_name_checks` attributes to be passed,
+            // - either:
+            //      - the inner code would have to represent unnamed fields differently and handle the errors differently,
+            //      - or we could use `.0, .1` or `0`, `1` as names for consecutive fields, making representation and error handling uniform.
+            None => crate::parser::parse_named_fields(input, trait_name)?
+                .named
+                .iter()
+                .map(Field::from_field)
+                .collect::<Result<_, _>>()?,
+        };
 
         let constraint_lifetimes = generate_pair_of_unique_lifetimes_for_impl(&input.generics);
 
@@ -82,6 +91,7 @@ where
             name: input.ident.clone(),
             attrs,
             fields,
+            transparent,
             constraint_trait,
             constraint_lifetimes,
             generics: input.generics.clone(),
@@ -115,6 +125,24 @@ where
 
         let macro_internal = self.attrs.macro_internal_path();
         let struct_name = &self.name;
+        let trait_: syn::Path = parse_quote!(#macro_internal::#trait_);
+        // The field of a transparent struct is deserialized with the implemented
+        // trait. Its impl may require the trait's lifetimes to be the struct's
+        // ones, e.g. `ColumnIterator<'f, 'm>` only implements
+        // `DeserializeRow<'f, 'm>`, so in a generic struct the field is always
+        // bounded. `field_bounds` skips fields without type parameters, because
+        // their bounds can be ambiguous with each other, which can't happen with
+        // a single field. Without generic parameters, the bound is left out, so
+        // that a field type without the impl is reported at the derive, not at
+        // its first use.
+        let transparent_bound = self
+            .transparent
+            .as_ref()
+            .filter(|_| !self.generics.params.is_empty())
+            .map(|field| {
+                let field_type = field.ty();
+                parse_quote!(#field_type: #trait_<#frame_lifetime, #metadata_lifetime>)
+            });
         let predicates = generate_constraints_for_impl(
             &self.generics,
             &self.fields,
@@ -122,8 +150,8 @@ where
             frame_lifetime,
             metadata_lifetime,
         )
-        .chain(generate_default_constraints(&self.generics, &self.fields));
-        let trait_: syn::Path = parse_quote!(#macro_internal::#trait_);
+        .chain(generate_default_constraints(&self.generics, &self.fields))
+        .chain(transparent_bound);
         let items = items.into_iter();
 
         parse_quote! {

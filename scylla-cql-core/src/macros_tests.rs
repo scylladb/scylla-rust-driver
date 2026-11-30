@@ -2834,6 +2834,155 @@ mod derive_macros_integration {
                 let udt = deserialize::<UdtWithEnforcedOrder<i32>>(&typ, &bytes).unwrap();
                 assert_eq!(udt, UdtWithEnforcedOrder { a: 0 });
             }
+
+            #[test]
+            fn test_transparent_deserialization() {
+                #[derive(DeserializeValue, PartialEq, Eq, Debug)]
+                #[scylla(crate = crate, transparent)]
+                struct TupleWrapper(i32);
+
+                #[derive(DeserializeValue, PartialEq, Eq, Debug)]
+                #[scylla(crate = crate, transparent)]
+                struct NamedWrapper<'a> {
+                    value: Vec<&'a str>,
+                }
+
+                #[derive(DeserializeValue, PartialEq, Eq, Debug)]
+                #[scylla(crate = crate, transparent)]
+                struct NestedWrapper(TupleWrapper);
+
+                #[derive(DeserializeValue, PartialEq, Eq, Debug)]
+                #[scylla(crate = crate, transparent)]
+                struct NullableWrapper(Option<i32>);
+
+                #[derive(DeserializeValue, PartialEq, Eq, Debug)]
+                #[scylla(crate = crate)]
+                struct Udt {
+                    a: i32,
+                    b: String,
+                }
+
+                #[derive(DeserializeValue, PartialEq, Eq, Debug)]
+                #[scylla(crate = crate, transparent)]
+                struct UdtWrapper(Udt);
+
+                let int = ColumnType::Native(NativeType::Int);
+                let bytes = make_bytes(&42_i32.to_be_bytes());
+                assert_eq!(
+                    deserialize::<TupleWrapper>(&int, &bytes).unwrap(),
+                    TupleWrapper(42)
+                );
+                assert_eq!(
+                    deserialize::<NestedWrapper>(&int, &bytes).unwrap(),
+                    NestedWrapper(TupleWrapper(42))
+                );
+                assert_eq!(
+                    deserialize::<NullableWrapper>(&int, &bytes).unwrap(),
+                    NullableWrapper(Some(42))
+                );
+
+                let mut null = BytesMut::new();
+                append_null(&mut null);
+                assert_eq!(
+                    deserialize::<NullableWrapper>(&int, &null.freeze()).unwrap(),
+                    NullableWrapper(None)
+                );
+
+                let list = ColumnType::Collection {
+                    frozen: false,
+                    typ: CollectionType::List(Box::new(ColumnType::Native(NativeType::Text))),
+                };
+                let bytes = Bytes::from(super::do_serialize(vec!["Ala", "kota"], &list));
+                assert_eq!(
+                    deserialize::<NamedWrapper>(&list, &bytes).unwrap(),
+                    NamedWrapper {
+                        value: vec!["Ala", "kota"]
+                    }
+                );
+
+                let udt_typ = udt_def_with_fields([
+                    ("b", ColumnType::Native(NativeType::Text)),
+                    ("a", ColumnType::Native(NativeType::Int)),
+                ]);
+                let bytes = UdtSerializer::new()
+                    .field("Ala ma kota".as_bytes())
+                    .field(&42_i32.to_be_bytes())
+                    .finalize();
+                assert_eq!(
+                    deserialize::<UdtWrapper>(&udt_typ, &bytes).unwrap(),
+                    UdtWrapper(Udt {
+                        a: 42,
+                        b: "Ala ma kota".to_owned()
+                    })
+                );
+            }
+
+            #[test]
+            fn test_transparent_deserialization_generic() {
+                use super::super::AlwaysInt;
+
+                #[derive(DeserializeValue, PartialEq, Eq, Debug)]
+                #[scylla(crate = crate, transparent)]
+                struct Wrapper<T>(T);
+
+                // `AlwaysInt<T>` implements `DeserializeValue` for every `T`, so
+                // `AlwaysIntWrapper<T>` must not require `T: DeserializeValue`.
+                #[derive(DeserializeValue, PartialEq, Eq, Debug)]
+                #[scylla(crate = crate, transparent)]
+                struct AlwaysIntWrapper<T>(AlwaysInt<T>);
+
+                #[derive(DeserializeValue, PartialEq, Eq, Debug)]
+                #[scylla(crate = crate, transparent)]
+                struct WrapperWithWhereClause<T>(Option<T>)
+                where
+                    T: Copy;
+
+                #[derive(PartialEq, Eq, Debug)]
+                struct NotDeserializable;
+
+                let int = ColumnType::Native(NativeType::Int);
+                let bytes = make_bytes(&42_i32.to_be_bytes());
+                assert_eq!(
+                    deserialize::<Wrapper<i32>>(&int, &bytes).unwrap(),
+                    Wrapper(42)
+                );
+                assert_eq!(
+                    deserialize::<AlwaysIntWrapper<NotDeserializable>>(&int, &bytes).unwrap(),
+                    AlwaysIntWrapper(AlwaysInt(42, std::marker::PhantomData))
+                );
+                assert_eq!(
+                    deserialize::<WrapperWithWhereClause<i32>>(&int, &bytes).unwrap(),
+                    WrapperWithWhereClause(Some(42))
+                );
+            }
+
+            #[test]
+            fn test_transparent_deserialization_errors() {
+                #[derive(DeserializeValue, Debug)]
+                #[scylla(crate = crate, transparent)]
+                struct IntWrapper(#[expect(dead_code)] i32);
+
+                // Errors name the wrapper, not the type of its field.
+                let err = <IntWrapper as DeserializeValue>::type_check(&ColumnType::Native(
+                    NativeType::Text,
+                ))
+                .unwrap_err();
+                let err = get_typeck_err_inner(&err);
+                assert_eq!(err.rust_name, std::any::type_name::<IntWrapper>());
+                assert_matches!(err.kind, BuiltinTypeCheckErrorKind::MismatchedType { .. });
+
+                let int = ColumnType::Native(NativeType::Int);
+                let err = deserialize::<IntWrapper>(&int, &make_bytes(&[0, 1])).unwrap_err();
+                let err = get_deser_err(&err);
+                assert_eq!(err.rust_name, std::any::type_name::<IntWrapper>());
+                assert_matches!(
+                    err.kind,
+                    BuiltinDeserializationErrorKind::ByteLengthMismatch {
+                        expected: 4,
+                        got: 2
+                    }
+                );
+            }
         }
     }
 

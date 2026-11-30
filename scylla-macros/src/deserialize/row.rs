@@ -1,11 +1,13 @@
 use std::collections::HashMap;
 
+use darling::util::Flag;
 use darling::{FromAttributes, FromField};
 use proc_macro2::Span;
 use syn::ext::IdentExt;
 use syn::{ImplItem, parse_quote};
 
 use crate::Flavor;
+use crate::transparent::TransparentStructAttrs;
 
 use super::{DeserializeCommonFieldAttrs, DeserializeCommonStructAttrs};
 
@@ -23,6 +25,17 @@ struct StructAttrs {
     // This annotation only works if `enforce_order` is specified.
     #[darling(default)]
     skip_name_checks: bool,
+}
+
+// `transparent` is not supported yet.
+impl TransparentStructAttrs for StructAttrs {
+    fn transparent(&self) -> Flag {
+        Flag::default()
+    }
+
+    fn incompatible_attrs(&self) -> impl IntoIterator<Item = (&'static str, bool)> {
+        []
+    }
 }
 
 impl StructAttrs {
