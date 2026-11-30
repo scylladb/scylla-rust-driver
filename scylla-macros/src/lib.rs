@@ -325,9 +325,10 @@ mod deserialize;
 
 /// Derive macro for the [`DeserializeRow`](./deserialize/row/trait.DeserializeRow.html)
 /// trait that generates an implementation which deserializes a row with
-/// a similar layout to the Rust struct.
+/// a similar layout to the Rust struct, or in the same way as the struct's
+/// only field if the `transparent` attribute is given.
 ///
-/// At the moment, only structs with named fields are supported.
+/// At the moment, only structs with named fields are supported (unless `transparent` is used).
 ///
 /// This macro properly supports structs with lifetimes, meaning that you can
 /// deserialize columns that borrow memory from the serialized response.
@@ -424,6 +425,21 @@ mod deserialize;
 /// all. Because it only works with `enforce_order`, it will deserialize first
 /// column into the first field, second column into the second field and so on.
 /// It will still still verify that the column types and field types match.
+///
+/// `#[scylla(transparent)]`
+///
+/// Deserializes the struct in the same way as its only field, which must
+/// implement `DeserializeRow` itself, so that newtype wrappers don't need
+/// a hand-written implementation. The struct must have exactly one field,
+/// and no other struct or field attributes are allowed, except for `crate`.
+/// Built-in errors returned by the field name the struct as the Rust type.
+///
+/// ```rust
+/// # use scylla::DeserializeRow;
+/// #[derive(DeserializeRow)]
+/// #[scylla(transparent)]
+/// struct User((i32, String)); // Deserialized from an `int` and a `text` column.
+/// ```
 ///
 /// ## Field attributes
 ///

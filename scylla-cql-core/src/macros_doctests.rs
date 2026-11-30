@@ -92,6 +92,33 @@ mod row {
     /// }
     /// ```
     fn _test_struct_deserialization_rename_collision_with_another_rename() {}
+
+    /// ```compile_fail
+    ///
+    /// #[derive(scylla_macros::DeserializeRow)]
+    /// #[scylla(crate = scylla_cql_core, transparent)]
+    /// struct TestRow(i32, i32);
+    /// ```
+    fn _test_struct_deserialization_transparent_requires_one_field() {}
+
+    /// ```compile_fail
+    ///
+    /// #[derive(scylla_macros::DeserializeRow)]
+    /// #[scylla(crate = scylla_cql_core, transparent, flavor = "enforce_order")]
+    /// struct TestRow((i32,));
+    /// ```
+    fn _test_struct_deserialization_transparent_conflicts_with_flavor() {}
+
+    /// ```compile_fail
+    ///
+    /// #[derive(scylla_macros::DeserializeRow)]
+    /// #[scylla(crate = scylla_cql_core, transparent)]
+    /// struct TestRow {
+    ///     #[scylla(rename = "b")]
+    ///     a: (i32,),
+    /// }
+    /// ```
+    fn _test_struct_deserialization_transparent_conflicts_with_field_attributes() {}
 }
 
 mod value {

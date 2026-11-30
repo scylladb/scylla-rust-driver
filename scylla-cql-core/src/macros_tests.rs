@@ -5096,6 +5096,87 @@ mod derive_macros_integration {
                     }
                 );
             }
+
+            #[test]
+            fn test_transparent_row_deserialization() {
+                #[derive(DeserializeRow, PartialEq, Eq, Debug)]
+                #[scylla(crate = crate)]
+                struct MyRow<'a> {
+                    a: &'a str,
+                    b: i32,
+                }
+
+                #[derive(DeserializeRow, PartialEq, Eq, Debug)]
+                #[scylla(crate = crate, transparent)]
+                struct RowWrapper<'a>(MyRow<'a>);
+
+                #[derive(DeserializeRow, PartialEq, Eq, Debug)]
+                #[scylla(crate = crate, transparent)]
+                struct TupleWrapper {
+                    row: (i32, String),
+                }
+
+                #[derive(DeserializeRow, PartialEq, Eq, Debug)]
+                #[scylla(crate = crate, transparent)]
+                struct GenericWrapper<T>(T)
+                where
+                    T: Copy;
+
+                // `ColumnIterator` only implements `DeserializeRow` for its own lifetimes.
+                #[derive(DeserializeRow)]
+                #[scylla(crate = crate, transparent)]
+                struct RawRow<'frame, 'metadata>(ColumnIterator<'frame, 'metadata>);
+
+                let specs = &[
+                    spec("b", ColumnType::Native(NativeType::Int)),
+                    spec("a", ColumnType::Native(NativeType::Text)),
+                ];
+                let bytes = serialize_cells([val_int(42), val_str("Ala")]);
+                assert_eq!(
+                    deserialize::<RowWrapper>(specs, &bytes).unwrap(),
+                    RowWrapper(MyRow { a: "Ala", b: 42 })
+                );
+                assert_eq!(
+                    deserialize::<TupleWrapper>(specs, &bytes).unwrap(),
+                    TupleWrapper {
+                        row: (42, "Ala".to_owned())
+                    }
+                );
+                assert_eq!(
+                    deserialize::<GenericWrapper<(i32, &str)>>(specs, &bytes).unwrap(),
+                    GenericWrapper((42, "Ala"))
+                );
+                let RawRow(columns) = deserialize::<RawRow>(specs, &bytes).unwrap();
+                let names: Vec<_> = columns.map(|c| c.unwrap().spec.name()).collect();
+                assert_eq!(names, ["b", "a"]);
+            }
+
+            #[test]
+            fn test_transparent_row_deserialization_errors() {
+                #[derive(DeserializeRow, Debug)]
+                #[scylla(crate = crate, transparent)]
+                struct RowWrapper(#[expect(dead_code)] (i32,));
+
+                // Errors name the wrapper, not the type of its field.
+                let specs = &[spec("a", ColumnType::Native(NativeType::Text))];
+                let err = <RowWrapper as DeserializeRow>::type_check(specs).unwrap_err();
+                let err = get_typeck_err_inner(&err);
+                assert_eq!(err.rust_name, std::any::type_name::<RowWrapper>());
+                assert_matches!(
+                    err.kind,
+                    BuiltinTypeCheckErrorKind::ColumnTypeCheckFailed { .. }
+                );
+
+                let specs = &[spec("a", ColumnType::Native(NativeType::Int))];
+                let bytes = serialize_cells([Some([0, 1])]);
+                let err = deserialize::<RowWrapper>(specs, &bytes).unwrap_err();
+                let err = get_deser_err(&err);
+                assert_eq!(err.rust_name, std::any::type_name::<RowWrapper>());
+                assert_matches!(
+                    err.kind,
+                    BuiltinDeserializationErrorKind::ColumnDeserializationFailed { .. }
+                );
+            }
         }
     }
 }

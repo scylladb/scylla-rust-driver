@@ -40,6 +40,12 @@ pub fn value_typck_error_replace_rust_name<RustT>(err: TypeCheckError) -> TypeCh
     crate::deserialize::value::typck_error_replace_rust_name::<RustT>(err)
 }
 
+/// Replaces the Rust type name in an error returned by `DeserializeRow::type_check`
+/// with the name of `RustT`.
+pub fn row_typck_error_replace_rust_name<RustT>(err: TypeCheckError) -> TypeCheckError {
+    crate::deserialize::row::typck_error_replace_rust_name::<RustT>(err)
+}
+
 /// Replaces the Rust type name in an error returned by `SerializeValue`
 /// with the name of `RustT`.
 pub fn value_ser_error_replace_rust_name<RustT>(err: SerializationError) -> SerializationError {
