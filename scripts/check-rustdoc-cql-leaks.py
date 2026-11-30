@@ -91,6 +91,15 @@ def main() -> None:
     # The `paths` map is just a lookup table; many entries are never referenced.
     refs_by_target: dict[int, list[dict[str, str]]] = {}
     for item_id, item_info in data["index"].items():
+        # Skip auto trait impls (Send, Sync, ...) synthesized by rustdoc. They
+        # are not declared API. Their bounds only explain how the compiler
+        # derived the impl, and with the next trait solver rustdoc writes them
+        # in terms of private field types, e.g.
+        # `impl Send for ColumnSpecsGuard where HybridProtection<Arc<ResultMetadata>>: Send`.
+        # See https://github.com/rust-lang/rust/issues/162274.
+        if item_info.get("inner", {}).get("impl", {}).get("is_synthetic"):
+            continue
+
         found_ids = find_path_refs(item_info.get("inner", {}), target_ids)
         if not found_ids:
             continue
