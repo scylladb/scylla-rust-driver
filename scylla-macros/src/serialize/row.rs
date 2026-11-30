@@ -13,8 +13,7 @@ struct Attributes {
     #[darling(rename = "crate")]
     crate_path: Option<syn::Path>,
 
-    #[darling(default)]
-    flavor: Flavor,
+    flavor: Option<Flavor>,
 
     // If true, then the type checking code won't verify the column names.
     // Columns will be matched to struct fields based solely on the order.
@@ -25,6 +24,10 @@ struct Attributes {
 }
 
 impl Attributes {
+    fn flavor(&self) -> Flavor {
+        self.flavor.unwrap_or_default()
+    }
+
     fn crate_path(&self) -> syn::Path {
         self.crate_path
             .as_ref()
@@ -111,7 +114,7 @@ pub(crate) fn derive_serialize_row(tokens_input: TokenStream) -> Result<syn::Ite
         fields.iter().filter(|f| !f.attrs.flatten).map(|f| &f.typ),
         parse_quote!(#crate_path::SerializeValue),
     ));
-    let flattened_trait: syn::Path = match attributes.flavor {
+    let flattened_trait: syn::Path = match attributes.flavor() {
         Flavor::MatchByName => parse_quote!(#crate_path::SerializeRowByName),
         Flavor::EnforceOrder => parse_quote!(#crate_path::SerializeRowInOrder),
     };
@@ -129,7 +132,7 @@ pub(crate) fn derive_serialize_row(tokens_input: TokenStream) -> Result<syn::Ite
     };
     ctx.validate(&input.ident)?;
 
-    let generator: Box<dyn Generator> = match ctx.attributes.flavor {
+    let generator: Box<dyn Generator> = match ctx.attributes.flavor() {
         Flavor::MatchByName => Box::new(ColumnSortingGenerator { ctx: &ctx }),
         Flavor::EnforceOrder => Box::new(ColumnOrderedGenerator { ctx: &ctx }),
     };
@@ -154,7 +157,7 @@ impl Context {
 
         if self.attributes.skip_name_checks {
             // Skipping name checks is only available in enforce_order mode
-            if self.attributes.flavor != Flavor::EnforceOrder {
+            if self.attributes.flavor() != Flavor::EnforceOrder {
                 let err = darling::Error::custom(
                     "the `skip_name_checks` attribute is only allowed with the `enforce_order` flavor",
                 )
