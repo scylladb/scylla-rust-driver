@@ -285,6 +285,7 @@ pub fn serialize_value_derive(tokens_input: TokenStream) -> TokenStream {
 /// a hand-written implementation. The struct must have exactly one field,
 /// and no other struct or field attributes are allowed, except for `crate`.
 /// Built-in errors returned by the field name the struct as the Rust type.
+/// The struct can be flattened into another struct if its field can be.
 ///
 /// ```rust
 /// # use scylla::SerializeRow;

@@ -120,6 +120,8 @@ pub(crate) fn derive_serialize_row(tokens_input: TokenStream) -> Result<syn::Ite
             ));
         let generator = TransparentGenerator {
             attributes: &attributes,
+            struct_name: &struct_name,
+            generics: &generics,
             field: &field,
         };
         return Ok(generate_impl(
@@ -600,21 +602,67 @@ impl Generator for ColumnOrderedGenerator<'_> {
 // of a transparent struct.
 struct TransparentGenerator<'a> {
     attributes: &'a Attributes,
+    struct_name: &'a syn::Ident,
+    generics: &'a syn::Generics,
     field: &'a TransparentField,
 }
 
 impl Generator for TransparentGenerator<'_> {
     fn generate_serialize(&self) -> syn::TraitItemFn {
         let crate_path = self.attributes.crate_path();
+        let struct_name = self.struct_name;
         let member = self.field.member();
         let field_type = self.field.ty();
+        let (impl_generics, ty_generics, where_clause) = self.generics.split_for_impl();
+        let predicates: Vec<_> = where_clause.iter().flat_map(|w| &w.predicates).collect();
 
+        // A struct can be flattened into another one if it implements
+        // `SerializeRowByName` (for a `match_by_name` parent) or
+        // `SerializeRowInOrder` (for an `enforce_order` parent). The field
+        // implements one of them, depending on its flavor, but the macro
+        // can't see which one. So both are implemented, each only if the
+        // field implements it.
+        //
+        // A bound like `Inner: SerializeRowInOrder`, where `Inner` is not
+        // generic and doesn't implement the trait, is a compile error even if
+        // the impl is never used. The unused `'_scylla_transparent` lifetime
+        // makes the compiler check the bound only when the impl is used.
         parse_quote! {
             fn serialize<'_scylla_ser_row_writer_buffer>(
                 &self,
                 ctx: &#crate_path::RowSerializationContext,
                 writer: &mut #crate_path::RowWriter<'_scylla_ser_row_writer_buffer>,
             ) -> ::std::result::Result<(), #crate_path::SerializationError> {
+                #[expect(non_local_definitions)]
+                impl #impl_generics #crate_path::SerializeRowByName for #struct_name #ty_generics
+                where
+                    #(#predicates,)*
+                    for<'_scylla_transparent> #field_type: #crate_path::SerializeRowByName,
+                {
+                    type Partial<'_scylla_ser_partial> = <#field_type as #crate_path::SerializeRowByName>::Partial<'_scylla_ser_partial>
+                    where
+                        Self: '_scylla_ser_partial;
+
+                    fn partial(&self) -> Self::Partial<'_> {
+                        <#field_type as #crate_path::SerializeRowByName>::partial(&self.#member)
+                    }
+                }
+
+                #[expect(non_local_definitions)]
+                impl #impl_generics #crate_path::SerializeRowInOrder for #struct_name #ty_generics
+                where
+                    #(#predicates,)*
+                    for<'_scylla_transparent> #field_type: #crate_path::SerializeRowInOrder,
+                {
+                    fn serialize_in_order(
+                        &self,
+                        columns: &mut #crate_path::ser::row::NextColumnSerializer<'_, '_>,
+                        writer: &mut #crate_path::RowWriter<'_>,
+                    ) -> ::std::result::Result<(), #crate_path::SerializationError> {
+                        <#field_type as #crate_path::SerializeRowInOrder>::serialize_in_order(&self.#member, columns, writer)
+                    }
+                }
+
                 <#field_type as #crate_path::SerializeRow>::serialize(&self.#member, ctx, writer)
                     .map_err(#crate_path::row_ser_error_replace_rust_name::<Self>)
             }

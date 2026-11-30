@@ -4090,6 +4090,61 @@ mod derive_macros_integration {
             }
 
             #[test]
+            fn test_transparent_row_serialization_flatten() {
+                #[derive(SerializeRow)]
+                #[scylla(crate = crate)]
+                struct Inner {
+                    b: i64,
+                }
+
+                #[derive(SerializeRow)]
+                #[scylla(crate = crate, flavor = "enforce_order")]
+                struct InnerWithEnforcedOrder {
+                    b: i64,
+                }
+
+                #[derive(SerializeRow)]
+                #[scylla(crate = crate, transparent)]
+                struct InnerWrapper(Inner);
+
+                #[derive(SerializeRow)]
+                #[scylla(crate = crate, transparent)]
+                struct GenericWrapper<T>(T);
+
+                #[derive(SerializeRow)]
+                #[scylla(crate = crate)]
+                struct MyRow {
+                    a: i32,
+                    #[scylla(flatten)]
+                    inner: InnerWrapper,
+                }
+
+                #[derive(SerializeRow)]
+                #[scylla(crate = crate, flavor = "enforce_order")]
+                struct MyRowWithEnforcedOrder {
+                    a: i32,
+                    #[scylla(flatten)]
+                    inner: GenericWrapper<InnerWithEnforcedOrder>,
+                }
+
+                let spec = [
+                    spec("a", ColumnType::Native(NativeType::Int)),
+                    spec("b", ColumnType::Native(NativeType::BigInt)),
+                ];
+                let reference = do_serialize((1_i32, 2_i64), &spec);
+                let row = MyRow {
+                    a: 1,
+                    inner: InnerWrapper(Inner { b: 2 }),
+                };
+                assert_eq!(do_serialize(row, &spec), reference);
+                let row = MyRowWithEnforcedOrder {
+                    a: 1,
+                    inner: GenericWrapper(InnerWithEnforcedOrder { b: 2 }),
+                };
+                assert_eq!(do_serialize(row, &spec), reference);
+            }
+
+            #[test]
             fn test_transparent_row_serialization_errors() {
                 #[derive(SerializeRow)]
                 #[scylla(crate = crate, transparent)]
