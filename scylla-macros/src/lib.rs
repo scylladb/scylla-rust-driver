@@ -196,7 +196,7 @@ pub fn serialize_value_derive(tokens_input: TokenStream) -> TokenStream {
 /// Derive macro for the [`SerializeRow`](./serialize/row/trait.SerializeRow.html) trait
 /// which serializes given Rust structure into bind markers for a CQL statement.
 ///
-/// At the moment, only structs with named fields are supported.
+/// At the moment, only structs with named fields are supported (unless `transparent` is used).
 ///
 /// Serialization will fail if there are some bind markers/columns in the statement
 /// that don't match to any of the Rust struct fields, _or vice versa_.
@@ -277,6 +277,21 @@ pub fn serialize_value_derive(tokens_input: TokenStream) -> TokenStream {
 /// between Rust struct field names and the column / bind markers, i.e. it's
 /// OK if i-th Rust struct field has a different name than the column / bind
 /// marker. The values are still being type-checked.
+///
+/// `#[scylla(transparent)]`
+///
+/// Serializes the struct in the same way as its only field, which must
+/// implement `SerializeRow` itself, so that newtype wrappers don't need
+/// a hand-written implementation. The struct must have exactly one field,
+/// and no other struct or field attributes are allowed, except for `crate`.
+/// Built-in errors returned by the field name the struct as the Rust type.
+///
+/// ```rust
+/// # use scylla::SerializeRow;
+/// #[derive(SerializeRow)]
+/// #[scylla(transparent)]
+/// struct User((i32, String)); // Serialized as an `int` and a `text` value.
+/// ```
 ///
 /// # Field attributes
 ///

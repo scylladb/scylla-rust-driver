@@ -1,11 +1,13 @@
 use std::collections::HashMap;
 
 use darling::FromAttributes;
+use darling::util::Flag;
 use proc_macro::TokenStream;
 use quote::{ToTokens, format_ident, quote};
 use syn::parse_quote;
 
 use crate::Flavor;
+use crate::transparent::{TransparentField, TransparentStructAttrs};
 
 #[derive(FromAttributes)]
 #[darling(attributes(scylla))]
@@ -21,6 +23,23 @@ struct Attributes {
     // This annotation only works if `enforce_order` flavor is specified.
     #[darling(default)]
     skip_name_checks: bool,
+
+    // If set, the struct must have exactly one field, which is serialized
+    // in place of the struct.
+    transparent: Flag,
+}
+
+impl TransparentStructAttrs for Attributes {
+    fn transparent(&self) -> Flag {
+        self.transparent
+    }
+
+    fn incompatible_attrs(&self) -> impl IntoIterator<Item = (&'static str, bool)> {
+        [
+            ("flavor", self.flavor.is_some()),
+            ("skip_name_checks", self.skip_name_checks),
+        ]
+    }
 }
 
 impl Attributes {
@@ -85,10 +104,33 @@ struct Context {
 pub(crate) fn derive_serialize_row(tokens_input: TokenStream) -> Result<syn::ItemImpl, syn::Error> {
     let input: syn::DeriveInput = syn::parse(tokens_input)?;
     let struct_name = input.ident.clone();
-    let named_fields = crate::parser::parse_named_fields(&input, "SerializeRow")?;
     let attributes = Attributes::from_attributes(&input.attrs)?;
 
     let crate_path = attributes.crate_path();
+
+    if let Some(field) = TransparentField::new(&input, &attributes)? {
+        let mut generics = input.generics.clone();
+        generics
+            .make_where_clause()
+            .predicates
+            .extend(crate::generics::field_bounds(
+                &input.generics,
+                [field.ty()],
+                parse_quote!(#crate_path::SerializeRow),
+            ));
+        let generator = TransparentGenerator {
+            attributes: &attributes,
+            field: &field,
+        };
+        return Ok(generate_impl(
+            &attributes,
+            &struct_name,
+            &generics,
+            &generator,
+        ));
+    }
+
+    let named_fields = crate::parser::parse_named_fields(&input, "SerializeRow")?;
 
     let fields: Vec<Field> = named_fields
         .named
@@ -549,6 +591,45 @@ impl Generator for ColumnOrderedGenerator<'_> {
             #[inline]
             fn is_empty(&self) -> bool {
                 #is_empty
+            }
+        }
+    }
+}
+
+// Generates an implementation of the trait which serializes the only field
+// of a transparent struct.
+struct TransparentGenerator<'a> {
+    attributes: &'a Attributes,
+    field: &'a TransparentField,
+}
+
+impl Generator for TransparentGenerator<'_> {
+    fn generate_serialize(&self) -> syn::TraitItemFn {
+        let crate_path = self.attributes.crate_path();
+        let member = self.field.member();
+        let field_type = self.field.ty();
+
+        parse_quote! {
+            fn serialize<'_scylla_ser_row_writer_buffer>(
+                &self,
+                ctx: &#crate_path::RowSerializationContext,
+                writer: &mut #crate_path::RowWriter<'_scylla_ser_row_writer_buffer>,
+            ) -> ::std::result::Result<(), #crate_path::SerializationError> {
+                <#field_type as #crate_path::SerializeRow>::serialize(&self.#member, ctx, writer)
+                    .map_err(#crate_path::row_ser_error_replace_rust_name::<Self>)
+            }
+        }
+    }
+
+    fn generate_is_empty(&self) -> syn::TraitItemFn {
+        let crate_path = self.attributes.crate_path();
+        let member = self.field.member();
+        let field_type = self.field.ty();
+
+        parse_quote! {
+            #[inline]
+            fn is_empty(&self) -> bool {
+                <#field_type as #crate_path::SerializeRow>::is_empty(&self.#member)
             }
         }
     }

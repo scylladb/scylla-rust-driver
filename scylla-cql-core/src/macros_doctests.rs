@@ -51,6 +51,33 @@ mod row {
 
     /// ```compile_fail
     ///
+    /// #[derive(scylla_macros::SerializeRow)]
+    /// #[scylla(crate = scylla_cql_core, transparent)]
+    /// struct TestRow {}
+    /// ```
+    fn _test_struct_serialization_transparent_requires_one_field() {}
+
+    /// ```compile_fail
+    ///
+    /// #[derive(scylla_macros::SerializeRow)]
+    /// #[scylla(crate = scylla_cql_core, transparent, flavor = "enforce_order")]
+    /// struct TestRow((i32,));
+    /// ```
+    fn _test_struct_serialization_transparent_conflicts_with_flavor() {}
+
+    /// ```compile_fail
+    ///
+    /// #[derive(scylla_macros::SerializeRow)]
+    /// #[scylla(crate = scylla_cql_core, transparent)]
+    /// struct TestRow {
+    ///     #[scylla(flatten)]
+    ///     a: (i32,),
+    /// }
+    /// ```
+    fn _test_struct_serialization_transparent_conflicts_with_field_attributes() {}
+
+    /// ```compile_fail
+    ///
     /// #[derive(scylla_macros::DeserializeRow)]
     /// #[scylla(crate = scylla_cql_core, skip_name_checks)]
     /// struct TestRow {}

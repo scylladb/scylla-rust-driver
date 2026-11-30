@@ -52,6 +52,13 @@ pub fn value_ser_error_replace_rust_name<RustT>(err: SerializationError) -> Seri
     crate::serialize::value::fix_rust_name_in_err::<RustT>(err)
 }
 
+/// Replaces the Rust type name in an error returned by `SerializeRow`
+/// with the name of `RustT`.
+pub fn row_ser_error_replace_rust_name<RustT>(err: SerializationError) -> SerializationError {
+    let err = crate::serialize::row::typck_error_replace_rust_name::<RustT>(err);
+    crate::serialize::row::ser_error_replace_rust_name::<RustT>(err)
+}
+
 /// Represents a set of values that can be sent along a CQL statement when serializing by name
 ///
 /// For now this trait is an implementation detail of `#[derive(SerializeRow)]` when

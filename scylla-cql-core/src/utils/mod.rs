@@ -5,7 +5,7 @@ pub mod parse;
 // This is a hack to enable setting the proper Rust type name in error messages,
 // even though the error originates from some helper type used underneath.
 // ASSUMPTION: This should be used:
-// - ONLY in proper type_check()/deserialize() implementation,
+// - ONLY in proper type_check()/deserialize()/serialize() implementation,
 // - BEFORE an error is cloned (because otherwise the Arc::get_mut fails).
 macro_rules! make_error_replace_rust_name {
     ($(#[$attr:meta])* $privacy: vis, $fn_name: ident, $outer_err: ty, $inner_err: ident) => {
