@@ -98,12 +98,8 @@ pub(crate) fn derive_serialize_value(
     tokens_input: TokenStream,
 ) -> Result<syn::ItemImpl, syn::Error> {
     let input: syn::DeriveInput = syn::parse(tokens_input)?;
-    let struct_name = input.ident.clone();
     let named_fields = crate::parser::parse_named_fields(&input, "SerializeValue")?;
     let attributes = Attributes::from_attributes(&input.attrs)?;
-
-    let crate_path = attributes.crate_path();
-    let implemented_trait: syn::Path = parse_quote!(#crate_path::SerializeValue);
 
     let fields = named_fields
         .named
@@ -127,6 +123,24 @@ pub(crate) fn derive_serialize_value(
         Flavor::EnforceOrder => Box::new(FieldOrderedGenerator { ctx: &ctx }),
     };
 
+    Ok(generate_impl(
+        &input,
+        &ctx.attributes,
+        ctx.fields.iter().map(|f| &f.typ),
+        generator.as_ref(),
+    ))
+}
+
+/// Generates the impl, which requires `field_types` to implement `SerializeValue`.
+fn generate_impl<'a>(
+    input: &'a syn::DeriveInput,
+    attributes: &Attributes,
+    field_types: impl IntoIterator<Item = &'a syn::Type>,
+    generator: &dyn Generator,
+) -> syn::ItemImpl {
+    let crate_path = attributes.crate_path();
+    let implemented_trait: syn::Path = parse_quote!(#crate_path::SerializeValue);
+    let struct_name = &input.ident;
     let serialize_item = generator.generate_serialize();
 
     let mut generics = input.generics.clone();
@@ -135,18 +149,17 @@ pub(crate) fn derive_serialize_value(
         .predicates
         .extend(crate::generics::field_bounds(
             &input.generics,
-            ctx.fields.iter().map(|f| &f.typ),
+            field_types,
             implemented_trait.clone(),
         ));
     let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
 
-    let res = parse_quote! {
+    parse_quote! {
         #[automatically_derived]
         impl #impl_generics #implemented_trait for #struct_name #ty_generics #where_clause {
             #serialize_item
         }
-    };
-    Ok(res)
+    }
 }
 
 impl Context {
