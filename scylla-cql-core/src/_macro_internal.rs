@@ -34,6 +34,12 @@ pub use crate::serialize::value::{
 pub use crate::serialize::writers::WrittenCellProof;
 pub use crate::serialize::{CellValueBuilder, CellWriter, RowWriter, SerializationError};
 
+/// Replaces the Rust type name in an error returned by `SerializeValue`
+/// with the name of `RustT`.
+pub fn value_ser_error_replace_rust_name<RustT>(err: SerializationError) -> SerializationError {
+    crate::serialize::value::fix_rust_name_in_err::<RustT>(err)
+}
+
 /// Represents a set of values that can be sent along a CQL statement when serializing by name
 ///
 /// For now this trait is an implementation detail of `#[derive(SerializeRow)]` when

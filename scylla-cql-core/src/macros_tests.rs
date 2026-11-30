@@ -1450,6 +1450,152 @@ mod derive_macros_integration {
                     do_serialize(Reference { a: 42 }, &typ)
                 );
             }
+
+            #[test]
+            fn test_transparent_serialization() {
+                #[derive(SerializeValue)]
+                #[scylla(crate = crate, transparent)]
+                struct TupleWrapper(i32);
+
+                #[derive(SerializeValue)]
+                #[scylla(crate = crate, transparent)]
+                struct NamedWrapper {
+                    value: Vec<String>,
+                }
+
+                #[derive(SerializeValue)]
+                #[scylla(crate = crate, transparent)]
+                struct NestedWrapper(TupleWrapper);
+
+                #[derive(SerializeValue, Clone)]
+                #[scylla(crate = crate)]
+                struct Udt {
+                    a: i32,
+                    b: String,
+                }
+
+                #[derive(SerializeValue)]
+                #[scylla(crate = crate, transparent)]
+                struct UdtWrapper(Udt);
+
+                let int = ColumnType::Native(NativeType::Int);
+                assert_eq!(
+                    do_serialize(TupleWrapper(42), &int),
+                    do_serialize(42_i32, &int)
+                );
+                assert_eq!(
+                    do_serialize(NestedWrapper(TupleWrapper(42)), &int),
+                    do_serialize(42_i32, &int)
+                );
+
+                let list = ColumnType::Collection {
+                    frozen: false,
+                    typ: CollectionType::List(Box::new(ColumnType::Native(NativeType::Text))),
+                };
+                let strings = vec!["Ala".to_owned(), "kota".to_owned()];
+                assert_eq!(
+                    do_serialize(
+                        NamedWrapper {
+                            value: strings.clone()
+                        },
+                        &list
+                    ),
+                    do_serialize(strings, &list)
+                );
+
+                let udt_typ = super::udt_def_with_fields([
+                    ("b", ColumnType::Native(NativeType::Text)),
+                    ("a", ColumnType::Native(NativeType::Int)),
+                ]);
+                let udt = Udt {
+                    a: 42,
+                    b: "Ala ma kota".to_owned(),
+                };
+                assert_eq!(
+                    do_serialize(UdtWrapper(udt.clone()), &udt_typ),
+                    do_serialize(udt, &udt_typ)
+                );
+            }
+
+            #[test]
+            fn test_transparent_serialization_generic() {
+                use super::super::AlwaysInt;
+
+                #[derive(SerializeValue)]
+                #[scylla(crate = crate, transparent)]
+                struct Wrapper<T>(T);
+
+                // `AlwaysInt<T>` implements `SerializeValue` for every `T`, so
+                // `AlwaysIntWrapper<T>` must not require `T: SerializeValue`.
+                #[derive(SerializeValue)]
+                #[scylla(crate = crate, transparent)]
+                struct AlwaysIntWrapper<T>(AlwaysInt<T>);
+
+                #[derive(SerializeValue)]
+                #[scylla(crate = crate, transparent)]
+                struct BorrowingWrapper<'a, T>(&'a T)
+                where
+                    T: Copy;
+
+                struct NotSerializable;
+
+                let int = ColumnType::Native(NativeType::Int);
+                let reference = do_serialize(42_i32, &int);
+                assert_eq!(do_serialize(Wrapper(42_i32), &int), reference);
+                assert_eq!(
+                    do_serialize(
+                        AlwaysIntWrapper::<NotSerializable>(AlwaysInt(
+                            42,
+                            std::marker::PhantomData
+                        )),
+                        &int
+                    ),
+                    reference
+                );
+                assert_eq!(do_serialize(BorrowingWrapper(&42_i32), &int), reference);
+            }
+
+            #[test]
+            fn test_transparent_serialization_errors() {
+                #[derive(SerializeValue)]
+                #[scylla(crate = crate)]
+                struct Udt {
+                    a: i32,
+                }
+
+                #[derive(SerializeValue)]
+                #[scylla(crate = crate, transparent)]
+                struct IntWrapper(i32);
+
+                #[derive(SerializeValue)]
+                #[scylla(crate = crate, transparent)]
+                struct UdtWrapper(Udt);
+
+                // Errors name the wrapper, not the type of its field.
+                let mut data = Vec::new();
+                let err = IntWrapper(42)
+                    .serialize(
+                        &ColumnType::Native(NativeType::Text),
+                        CellWriter::new(&mut data),
+                    )
+                    .unwrap_err();
+                let err = err.downcast_ref::<BuiltinTypeCheckError>().unwrap();
+                assert_eq!(err.rust_name, std::any::type_name::<IntWrapper>());
+                assert_matches!(err.kind, BuiltinTypeCheckErrorKind::MismatchedType { .. });
+
+                let typ = super::udt_def_with_fields([("a", ColumnType::Native(NativeType::Text))]);
+                let err = UdtWrapper(Udt { a: 42 })
+                    .serialize(&typ, CellWriter::new(&mut data))
+                    .unwrap_err();
+                let err = err.downcast_ref::<BuiltinSerializationError>().unwrap();
+                assert_eq!(err.rust_name, std::any::type_name::<UdtWrapper>());
+                assert_matches!(
+                    err.kind,
+                    BuiltinSerializationErrorKind::UdtError(
+                        UdtSerializationErrorKind::FieldSerializationFailed { .. }
+                    )
+                );
+            }
         }
 
         mod deserialize {

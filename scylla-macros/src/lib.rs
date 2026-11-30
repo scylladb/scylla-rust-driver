@@ -25,6 +25,7 @@ use proc_macro::TokenStream;
 
 mod generics;
 mod parser;
+mod transparent;
 
 // Flavor of serialization/deserialization macros ({De,S}erialize{Value,Row}).
 #[derive(Copy, Clone, PartialEq, Eq, Default)]
@@ -49,7 +50,7 @@ mod serialize;
 /// Derive macro for the [`SerializeValue`](./serialize/value/trait.SerializeValue.html) trait
 /// which serializes given Rust structure as a User Defined Type (UDT).
 ///
-/// At the moment, only structs with named fields are supported.
+/// At the moment, only structs with named fields are supported (unless `transparent` is used).
 ///
 /// Serialization will fail if there are some fields in the Rust struct that don't match
 /// to any of the UDT fields.
@@ -143,6 +144,21 @@ mod serialize;
 ///
 /// Forces Rust struct to have all the fields present in UDT, otherwise
 /// serialization fails.
+///
+/// `#[scylla(transparent)]`
+///
+/// Serializes the struct in the same way as its only field, so that newtype
+/// wrappers don't need a hand-written implementation. The struct must have
+/// exactly one field, and no other struct or field attributes are allowed,
+/// except for `crate`. Built-in errors returned by the field name the struct
+/// as the Rust type.
+///
+/// ```rust
+/// # use scylla::SerializeValue;
+/// #[derive(SerializeValue)]
+/// #[scylla(transparent)]
+/// struct UserId(i32); // Serialized as a CQL `int`.
+/// ```
 ///
 /// # Field attributes
 ///

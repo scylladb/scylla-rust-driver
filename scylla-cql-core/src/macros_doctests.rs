@@ -195,6 +195,51 @@ mod value {
 
     /// ```compile_fail
     ///
+    /// #[derive(scylla_macros::SerializeValue)]
+    /// #[scylla(crate = scylla_cql_core, transparent)]
+    /// struct TestUdt(i32, i32);
+    /// ```
+    fn _test_serialization_transparent_requires_one_field() {}
+
+    /// ```compile_fail
+    ///
+    /// #[derive(scylla_macros::SerializeValue)]
+    /// #[scylla(crate = scylla_cql_core, transparent)]
+    /// enum TestUdt {
+    ///     A(i32),
+    /// }
+    /// ```
+    fn _test_serialization_transparent_requires_struct() {}
+
+    /// ```compile_fail
+    ///
+    /// #[derive(scylla_macros::SerializeValue)]
+    /// #[scylla(crate = scylla_cql_core, transparent, flavor = "match_by_name")]
+    /// struct TestUdt(i32);
+    /// ```
+    fn _test_serialization_transparent_conflicts_with_flavor() {}
+
+    /// ```compile_fail
+    ///
+    /// #[derive(scylla_macros::SerializeValue)]
+    /// #[scylla(crate = scylla_cql_core, transparent, forbid_excess_udt_fields)]
+    /// struct TestUdt(i32);
+    /// ```
+    fn _test_serialization_transparent_conflicts_with_forbid_excess_udt_fields() {}
+
+    /// ```compile_fail
+    ///
+    /// #[derive(scylla_macros::SerializeValue)]
+    /// #[scylla(crate = scylla_cql_core, transparent)]
+    /// struct TestUdt {
+    ///     #[scylla(allow_missing)]
+    ///     a: i32,
+    /// }
+    /// ```
+    fn _test_serialization_transparent_conflicts_with_field_attributes() {}
+
+    /// ```compile_fail
+    ///
     /// #[derive(scylla_macros::DeserializeValue)]
     /// #[scylla(crate = scylla_cql_core, skip_name_checks)]
     /// struct TestUdt {}
