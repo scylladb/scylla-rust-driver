@@ -15,8 +15,7 @@ struct StructAttrs {
     #[darling(rename = "crate")]
     crate_path: Option<syn::Path>,
 
-    #[darling(default)]
-    flavor: Flavor,
+    flavor: Option<Flavor>,
 
     // If true, then the type checking code won't verify the column names.
     // Columns will be matched to struct fields based solely on the order.
@@ -24,6 +23,12 @@ struct StructAttrs {
     // This annotation only works if `enforce_order` is specified.
     #[darling(default)]
     skip_name_checks: bool,
+}
+
+impl StructAttrs {
+    fn flavor(&self) -> Flavor {
+        self.flavor.unwrap_or_default()
+    }
 }
 
 impl DeserializeCommonStructAttrs for StructAttrs {
@@ -101,7 +106,7 @@ fn validate_attrs(attrs: &StructAttrs, fields: &[Field]) -> Result<(), darling::
 
     if attrs.skip_name_checks {
         // Skipping name checks is only available in enforce_order mode
-        if attrs.flavor != Flavor::EnforceOrder {
+        if attrs.flavor() != Flavor::EnforceOrder {
             let error =
                 darling::Error::custom("attribute <skip_name_checks> requires <enforce_order>.");
             errors.push(error);
@@ -162,14 +167,14 @@ type StructDesc = super::StructDescForDeserialize<StructAttrs, Field>;
 
 impl StructDesc {
     fn generate_type_check_method(&self) -> syn::ImplItemFn {
-        match self.attrs.flavor {
+        match self.attrs.flavor() {
             Flavor::MatchByName => TypeCheckUnorderedGenerator(self).generate(),
             Flavor::EnforceOrder => TypeCheckAssumeOrderGenerator(self).generate(),
         }
     }
 
     fn generate_deserialize_method(&self) -> syn::ImplItemFn {
-        match self.attrs.flavor {
+        match self.attrs.flavor() {
             Flavor::MatchByName => DeserializeUnorderedGenerator(self).generate(),
             Flavor::EnforceOrder => DeserializeAssumeOrderGenerator(self).generate(),
         }
