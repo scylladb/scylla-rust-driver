@@ -409,9 +409,7 @@ impl DeserializeAssumeOrderGenerator<'_> {
     fn generate_finalize_field(&self, field: &Field) -> syn::Expr {
         if field.skip {
             // Skipped fields are initialized with Default::default()
-            return parse_quote! {
-                ::std::default::Default::default()
-            };
+            return field.default_value();
         }
 
         let macro_internal = self.0.struct_attrs().macro_internal_path();
@@ -420,6 +418,7 @@ impl DeserializeAssumeOrderGenerator<'_> {
         let (frame_lifetime, metadata_lifetime) = self.0.constraint_lifetimes();
         let default_when_missing = field.default_when_missing;
         let default_when_null = field.default_when_null;
+        let default_value = field.default_value();
         let skip_name_checks = self.0.attrs.skip_name_checks;
 
         let deserialize: syn::Expr = parse_quote! {
@@ -436,7 +435,7 @@ impl DeserializeAssumeOrderGenerator<'_> {
         let maybe_default_deserialize: syn::Expr = if default_when_null {
             parse_quote! {
                 if value.is_none() {
-                    ::std::default::Default::default()
+                    #default_value
                 } else {
                     #deserialize
                 }
@@ -456,7 +455,7 @@ impl DeserializeAssumeOrderGenerator<'_> {
                     // For that, store the read UDT field to be fit against the next Rust struct field.
                     saved_cql_field = ::std::option::Option::Some(next_cql_field);
 
-                    ::std::default::Default::default()
+                    #default_value
                 }
             }
         } else {
@@ -486,9 +485,7 @@ impl DeserializeAssumeOrderGenerator<'_> {
         };
 
         let no_more_fields: syn::Expr = if default_when_missing {
-            parse_quote! {
-                ::std::default::Default::default()
-            }
+            default_value
         } else {
             parse_quote! {
                 // Type check has ensured that there are enough CQL UDT fields.
@@ -749,14 +746,15 @@ impl DeserializeUnorderedGenerator<'_> {
     fn generate_finalize_field(&self, field: &Field) -> syn::Expr {
         if field.skip {
             // Skipped fields are initialized with Default::default()
-            return parse_quote!(::std::default::Default::default());
+            return field.default_value();
         }
 
         let deserialize_field = Self::deserialize_field_variable(field);
         if field.default_when_missing {
             // Generate Default::default if the field was missing
+            let default_value = field.default_value();
             parse_quote! {
-                #deserialize_field.unwrap_or_default()
+                #deserialize_field.unwrap_or_else(|| #default_value)
             }
         } else {
             let cql_name_literal = field.cql_name_literal();
@@ -791,11 +789,12 @@ impl DeserializeUnorderedGenerator<'_> {
             };
 
             let deserialize_action: syn::Expr = if field.default_when_null {
+                let default_value = field.default_value();
                 parse_quote! {
                     if value.is_some() {
                         #do_deserialize
                     } else {
-                        ::std::default::Default::default()
+                        #default_value
                     }
                 }
             } else {

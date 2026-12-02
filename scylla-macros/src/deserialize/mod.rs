@@ -32,6 +32,14 @@ trait DeserializeCommonFieldAttrs {
 
     /// The type of the field, i.e. what this field deserializes to.
     fn deserialize_target(&self) -> &syn::Type;
+
+    /// Generates `Default::default()` for the field's type.
+    fn default_value(&self) -> syn::Expr {
+        // The type is named, because the new trait solver can choose between
+        // bounds like `W<'a, T>: Default` and `W<'b, T>: Default` only then.
+        let typ = self.deserialize_target();
+        parse_quote!(<#typ as ::std::default::Default>::default())
+    }
 }
 
 /// A structure helpful in implementing DeserializeValue and DeserializeRow.
