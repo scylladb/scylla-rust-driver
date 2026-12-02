@@ -717,7 +717,7 @@ fn serialize_cql_value<'b>(
     }
 }
 
-fn fix_rust_name_in_err<RustT>(mut err: SerializationError) -> SerializationError {
+pub(crate) fn fix_rust_name_in_err<RustT>(mut err: SerializationError) -> SerializationError {
     // The purpose of this function is to change the `rust_name` field
     // in the error to the given one. Most of the time, the `err` given to the
     // function here will be the sole owner of the data, so theoretically

@@ -94,6 +94,10 @@ The struct must:
 * derive `DeserializeRow`
 
 Field names don't need to match column names.
+The struct can also be generic, see the `DeserializeRow` macro documentation
+for the requirements on its fields.
+A struct with exactly one field can derive `DeserializeRow` with `#[scylla(transparent)]`
+to be deserialized in the same way as its field.
 ```rust
 # extern crate scylla;
 # use scylla::client::session::Session;

@@ -38,6 +38,65 @@ Database types and their Rust equivalents:
 
 Additionally, `Box`, `Arc`, and `Cow` serialization and deserialization is supported for all above types.
 
+## Newtype wrappers
+
+A struct with exactly one field can derive `SerializeValue` and `DeserializeValue`
+with the `#[scylla(transparent)]` attribute. Such a struct is sent and received
+in the same way as its field, which can be of any of the types above, including
+collections and UDTs.
+
+```rust
+# extern crate scylla;
+# extern crate futures;
+# use scylla::client::session::Session;
+# use std::error::Error;
+# async fn check_only_compiles(session: &Session) -> Result<(), Box<dyn Error>> {
+use futures::TryStreamExt;
+use scylla::{DeserializeValue, SerializeValue};
+
+// Sent and received as an `int`.
+#[derive(SerializeValue, DeserializeValue)]
+#[scylla(transparent)]
+struct UserId(i32);
+
+// Sent and received as a `list<text>`.
+#[derive(SerializeValue, DeserializeValue)]
+#[scylla(transparent)]
+struct Tags {
+    tags: Vec<String>,
+}
+
+// A UDT, see the User defined types chapter.
+#[derive(SerializeValue, DeserializeValue)]
+struct Address {
+    street: String,
+    city: String,
+}
+
+// Sent and received as the same UDT as `Address`.
+#[derive(SerializeValue, DeserializeValue)]
+#[scylla(transparent)]
+struct HomeAddress(Address);
+
+let to_insert = (
+    UserId(1),
+    Tags { tags: vec!["admin".to_string()] },
+    HomeAddress(Address { street: "Main".to_string(), city: "Warsaw".to_string() }),
+);
+session
+    .query_unpaged("INSERT INTO keyspace.table (id, tags, address) VALUES(?, ?, ?)", to_insert)
+    .await?;
+
+let mut iter = session.query_iter("SELECT id, tags, address FROM keyspace.table", &[])
+    .await?
+    .rows_stream::<(UserId, Tags, HomeAddress)>()?;
+while let Some((user_id, tags, address)) = iter.try_next().await? {
+    println!("{}: {:?}, {}", user_id.0, tags.tags, address.0.city);
+}
+# Ok(())
+# }
+```
+
 ## Using the `value` types with serde
 
 The `value::*` types above are plain data, so they can be embedded in your own

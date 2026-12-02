@@ -23,7 +23,9 @@
 use darling::{FromMeta, ToTokens};
 use proc_macro::TokenStream;
 
+mod generics;
 mod parser;
+mod transparent;
 
 // Flavor of serialization/deserialization macros ({De,S}erialize{Value,Row}).
 #[derive(Copy, Clone, PartialEq, Eq, Default)]
@@ -48,7 +50,7 @@ mod serialize;
 /// Derive macro for the [`SerializeValue`](./serialize/value/trait.SerializeValue.html) trait
 /// which serializes given Rust structure as a User Defined Type (UDT).
 ///
-/// At the moment, only structs with named fields are supported.
+/// At the moment, only structs with named fields are supported (unless `transparent` is used).
 ///
 /// Serialization will fail if there are some fields in the Rust struct that don't match
 /// to any of the UDT fields.
@@ -143,6 +145,21 @@ mod serialize;
 /// Forces Rust struct to have all the fields present in UDT, otherwise
 /// serialization fails.
 ///
+/// `#[scylla(transparent)]`
+///
+/// Serializes the struct in the same way as its only field, so that newtype
+/// wrappers don't need a hand-written implementation. The struct must have
+/// exactly one field, and no other struct or field attributes are allowed,
+/// except for `crate`. Built-in errors returned by the field name the struct
+/// as the Rust type.
+///
+/// ```rust
+/// # use scylla::SerializeValue;
+/// #[derive(SerializeValue)]
+/// #[scylla(transparent)]
+/// struct UserId(i32); // Serialized as a CQL `int`.
+/// ```
+///
 /// # Field attributes
 ///
 /// `#[scylla(rename = "name_in_the_udt")]`
@@ -154,6 +171,20 @@ mod serialize;
 ///
 /// Don't use the field during serialization.
 ///
+/// # Generic structs
+///
+/// Generic structs are supported. The generated impl requires each field type that
+/// mentions a type or const parameter to implement `SerializeValue`, e.g. a field
+/// `a: T` requires `T: SerializeValue`.
+///
+/// Field types are required to implement the trait instead of type parameters, so that
+/// a field like `Wrapper<T>` works even if `T` doesn't implement it. Skipped fields
+/// don't need to implement it.
+///
+/// Because of limitations of the Rust trait solver, this doesn't work for recursive
+/// structs, e.g. with a field of type `Option<Box<MyUdt<T>>>`, or for two fields
+/// whose types mention a type or const parameter and differ only in lifetimes,
+/// e.g. `&'a T` and `&'b T`.
 #[proc_macro_derive(SerializeValue, attributes(scylla))]
 pub fn serialize_value_derive(tokens_input: TokenStream) -> TokenStream {
     match serialize::value::derive_serialize_value(tokens_input) {
@@ -165,7 +196,7 @@ pub fn serialize_value_derive(tokens_input: TokenStream) -> TokenStream {
 /// Derive macro for the [`SerializeRow`](./serialize/row/trait.SerializeRow.html) trait
 /// which serializes given Rust structure into bind markers for a CQL statement.
 ///
-/// At the moment, only structs with named fields are supported.
+/// At the moment, only structs with named fields are supported (unless `transparent` is used).
 ///
 /// Serialization will fail if there are some bind markers/columns in the statement
 /// that don't match to any of the Rust struct fields, _or vice versa_.
@@ -247,6 +278,22 @@ pub fn serialize_value_derive(tokens_input: TokenStream) -> TokenStream {
 /// OK if i-th Rust struct field has a different name than the column / bind
 /// marker. The values are still being type-checked.
 ///
+/// `#[scylla(transparent)]`
+///
+/// Serializes the struct in the same way as its only field, which must
+/// implement `SerializeRow` itself, so that newtype wrappers don't need
+/// a hand-written implementation. The struct must have exactly one field,
+/// and no other struct or field attributes are allowed, except for `crate`.
+/// Built-in errors returned by the field name the struct as the Rust type.
+/// The struct can be flattened into another struct if its field can be.
+///
+/// ```rust
+/// # use scylla::SerializeRow;
+/// #[derive(SerializeRow)]
+/// #[scylla(transparent)]
+/// struct User((i32, String)); // Serialized as an `int` and a `text` value.
+/// ```
+///
 /// # Field attributes
 ///
 /// `#[scylla(rename = "column_or_bind_marker_name")]`
@@ -266,6 +313,22 @@ pub fn serialize_value_derive(tokens_input: TokenStream) -> TokenStream {
 ///
 /// Note that the name of this field is ignored and hence the `rename` attribute does not make sense
 /// here and will cause a compilation error.
+///
+/// # Generic structs
+///
+/// Generic structs are supported. The generated impl requires each field type that
+/// mentions a type or const parameter to implement `SerializeValue`, e.g. a field
+/// `a: T` requires `T: SerializeValue`.
+/// If such a field is flattened, its type must instead derive `SerializeRow` with
+/// the same flavor.
+///
+/// Field types are required to implement the trait instead of type parameters, so that
+/// a field like `Wrapper<T>` works even if `T` doesn't implement it. Skipped fields
+/// don't need to implement it.
+///
+/// Because of limitations of the Rust trait solver, this doesn't work for two fields
+/// whose types mention a type or const parameter and differ only in lifetimes,
+/// e.g. `&'a T` and `&'b T`.
 #[proc_macro_derive(SerializeRow, attributes(scylla))]
 pub fn serialize_row_derive(tokens_input: TokenStream) -> TokenStream {
     match serialize::row::derive_serialize_row(tokens_input) {
@@ -278,9 +341,10 @@ mod deserialize;
 
 /// Derive macro for the [`DeserializeRow`](./deserialize/row/trait.DeserializeRow.html)
 /// trait that generates an implementation which deserializes a row with
-/// a similar layout to the Rust struct.
+/// a similar layout to the Rust struct, or in the same way as the struct's
+/// only field if the `transparent` attribute is given.
 ///
-/// At the moment, only structs with named fields are supported.
+/// At the moment, only structs with named fields are supported (unless `transparent` is used).
 ///
 /// This macro properly supports structs with lifetimes, meaning that you can
 /// deserialize columns that borrow memory from the serialized response.
@@ -378,6 +442,21 @@ mod deserialize;
 /// column into the first field, second column into the second field and so on.
 /// It will still still verify that the column types and field types match.
 ///
+/// `#[scylla(transparent)]`
+///
+/// Deserializes the struct in the same way as its only field, which must
+/// implement `DeserializeRow` itself, so that newtype wrappers don't need
+/// a hand-written implementation. The struct must have exactly one field,
+/// and no other struct or field attributes are allowed, except for `crate`.
+/// Built-in errors returned by the field name the struct as the Rust type.
+///
+/// ```rust
+/// # use scylla::DeserializeRow;
+/// #[derive(DeserializeRow)]
+/// #[scylla(transparent)]
+/// struct User((i32, String)); // Deserialized from an `int` and a `text` column.
+/// ```
+///
 /// ## Field attributes
 ///
 /// `#[scylla(skip)]`
@@ -395,6 +474,20 @@ mod deserialize;
 /// By default, the generated implementation will try to match the Rust field
 /// to a column with the same name. This attribute allows to match to a column
 /// with provided name.
+///
+/// # Generic structs
+///
+/// Generic structs are supported. The generated impl requires each field type that
+/// mentions a type or const parameter to implement `DeserializeValue`, e.g. a field
+/// `a: T` requires `T: DeserializeValue`.
+///
+/// Field types are required to implement the trait instead of type parameters, so that
+/// a field like `Wrapper<T>` works even if `T` doesn't implement it. Skipped fields
+/// don't need to implement it.
+///
+/// Because of limitations of the Rust trait solver, this doesn't work for two fields
+/// whose types mention a type or const parameter and differ only in lifetimes,
+/// e.g. `&'a T` and `&'b T`.
 #[proc_macro_derive(DeserializeRow, attributes(scylla))]
 pub fn deserialize_row_derive(tokens_input: TokenStream) -> TokenStream {
     match deserialize::row::deserialize_row_derive(tokens_input) {
@@ -405,9 +498,10 @@ pub fn deserialize_row_derive(tokens_input: TokenStream) -> TokenStream {
 
 /// Derive macro for the [`DeserializeValue`](./deserialize/value/trait.DeserializeValue.html)
 /// trait that generates an implementation which deserializes a User Defined Type
-/// with the same layout as the Rust struct.
+/// with the same layout as the Rust struct, or the struct's only field if
+/// the `transparent` attribute is given.
 ///
-/// At the moment, only structs with named fields are supported.
+/// At the moment, only structs with named fields are supported (unless `transparent` is used).
 ///
 /// This macro properly supports structs with lifetimes, meaning that you can
 /// deserialize UDTs with fields that borrow memory from the serialized response.
@@ -501,6 +595,21 @@ pub fn deserialize_row_derive(tokens_input: TokenStream) -> TokenStream {
 /// If more strictness is desired, this flag makes sure that no excess fields
 /// are present and forces error in case there are some.
 ///
+/// `#[scylla(transparent)]`
+///
+/// Deserializes the struct in the same way as its only field, so that newtype
+/// wrappers don't need a hand-written implementation. The struct must have
+/// exactly one field, and no other struct or field attributes are allowed,
+/// except for `crate`. Built-in errors returned by the field name the struct
+/// as the Rust type.
+///
+/// ```rust
+/// # use scylla::DeserializeValue;
+/// #[derive(DeserializeValue)]
+/// #[scylla(transparent)]
+/// struct UserId(i32); // Deserialized from a CQL `int`.
+/// ```
+///
 /// ## Field attributes
 ///
 /// `#[scylla(skip)]`
@@ -523,6 +632,21 @@ pub fn deserialize_row_derive(tokens_input: TokenStream) -> TokenStream {
 /// By default, the generated implementation will try to match the Rust field
 /// to a UDT field with the same name. This attribute instead allows to match
 /// to a UDT field with provided name.
+///
+/// # Generic structs
+///
+/// Generic structs are supported. The generated impl requires each field type that
+/// mentions a type or const parameter to implement `DeserializeValue`, e.g. a field
+/// `a: T` requires `T: DeserializeValue`.
+///
+/// Field types are required to implement the trait instead of type parameters, so that
+/// a field like `Wrapper<T>` works even if `T` doesn't implement it. Skipped fields
+/// don't need to implement it.
+///
+/// Because of limitations of the Rust trait solver, this doesn't work for recursive
+/// structs, e.g. with a field of type `Option<Box<MyUdt<T>>>`, or for two fields
+/// whose types mention a type or const parameter and differ only in lifetimes,
+/// e.g. `&'a T` and `&'b T`.
 #[proc_macro_derive(DeserializeValue, attributes(scylla))]
 pub fn deserialize_value_derive(tokens_input: TokenStream) -> TokenStream {
     match deserialize::value::deserialize_value_derive(tokens_input) {
