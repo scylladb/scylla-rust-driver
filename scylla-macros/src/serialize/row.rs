@@ -320,8 +320,8 @@ impl Generator for ColumnSortingGenerator<'_> {
                 match spec.name() {
                     // first check if the spec name matches a non-flattened column
                     #(#nonflattened_columns => {
-                        #crate_path::ser::row::serialize_column::<#struct_name #ty_generics>(
-                            &self.#nonflattened_fields, spec, writer,
+                        #crate_path::ser::row::serialize_column::<#struct_name #ty_generics, #nonflattened_types>(
+                            self.#nonflattened_fields, spec, writer,
                         )?;
                         if !self.#nonflattened_visited_flag_names {
                             self.#nonflattened_visited_flag_names = true;
@@ -400,16 +400,17 @@ impl Generator for ColumnSortingGenerator<'_> {
 
         // 3. Implement SerializeRowByName
         let num_fields = flattened_visited_flag_names.len() + nonflattened_visited_flag_names.len();
+        let partial_turbofish = partial_ty_generics.as_turbofish();
         let serialize_by_name: syn::ItemImpl = parse_quote! {
             impl #impl_generics #crate_path::SerializeRowByName for #struct_name #ty_generics #where_clause {
                 type Partial<#partial_lt> = #partial_struct_name #partial_ty_generics where Self: #partial_lt;
 
-                fn partial(&self) -> Self::Partial<'_> {
+                fn partial<#partial_lt>(&#partial_lt self) -> Self::Partial<#partial_lt> {
                     use ::std::iter::FromIterator as _;
 
-                    #partial_struct_name {
+                    #partial_struct_name #partial_turbofish {
                         #(#nonflattened_fields: &self.#nonflattened_fields,)*
-                        #(#flattened_fields: <_ as #crate_path::SerializeRowByName>::partial(&self.#flattened_fields),)*
+                        #(#flattened_fields: <#flattened_types as #crate_path::SerializeRowByName>::partial(&self.#flattened_fields),)*
                         #(#nonflattened_visited_flag_names: false,)*
                         #(#flattened_visited_flag_names: false,)*
                         __scylla_remaining_count: #num_fields,
@@ -438,7 +439,7 @@ impl Generator for ColumnSortingGenerator<'_> {
                 #[expect(non_local_definitions)]
                 #serialize_by_name
 
-                #crate_path::ser::row::ByName::<Self>::serialize(#crate_path::ser::row::ByName(self), ctx, writer)
+                #crate_path::ser::row::ByName::<Self>::serialize(#crate_path::ser::row::ByName::<Self>(self), ctx, writer)
             }
         }
     }
@@ -489,15 +490,16 @@ impl Generator for ColumnOrderedGenerator<'_> {
         let (impl_generics, ty_generics, where_clause) = self.ctx.generics.split_for_impl();
         let column_serializers = self.ctx.fields.iter().map(|f| -> syn::Stmt {
             let field = &f.ident;
+            let typ = &f.typ;
             if f.attrs.flatten {
                 syn::parse_quote! {
-                    <_ as #crate_path::SerializeRowInOrder>::serialize_in_order(&self.#field, columns, writer)?;
+                    <#typ as #crate_path::SerializeRowInOrder>::serialize_in_order(&self.#field, columns, writer)?;
                 }
             } else {
                 let column = f.column_name();
                 let enforce_name = !self.ctx.attributes.skip_name_checks;
                 syn::parse_quote! {
-                    #crate_path::ser::row::NextColumnSerializer::serialize::<Self, #enforce_name>(columns, #column, &self.#field, writer)?;
+                    #crate_path::ser::row::NextColumnSerializer::serialize::<Self, #typ, #enforce_name>(columns, #column, &self.#field, writer)?;
                 }
             }
         });
@@ -520,7 +522,7 @@ impl Generator for ColumnOrderedGenerator<'_> {
                     }
                 }
 
-                #crate_path::ser::row::InOrder::<Self>::serialize(#crate_path::ser::row::InOrder(self), ctx, writer)
+                #crate_path::ser::row::InOrder::<Self>::serialize(#crate_path::ser::row::InOrder::<Self>(self), ctx, writer)
             }
         }
     }

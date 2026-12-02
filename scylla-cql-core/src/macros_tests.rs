@@ -3032,8 +3032,7 @@ mod derive_macros_integration {
                 let column_err = column_err
                     .downcast_ref::<crate::serialize::value::BuiltinTypeCheckError>()
                     .unwrap();
-                // The field is serialized through `&T`, whose impl names its own type.
-                assert_eq!(column_err.rust_name, std::any::type_name::<&Vec<i64>>());
+                assert_eq!(column_err.rust_name, std::any::type_name::<Vec<i64>>());
             }
 
             #[derive(SerializeRow)]
