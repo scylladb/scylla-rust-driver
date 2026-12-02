@@ -56,6 +56,10 @@ struct Field {
 }
 
 impl DeserializeCommonFieldAttrs for Field {
+    fn needs_deserialization_impl(&self) -> bool {
+        !self.skip
+    }
+
     fn needs_default(&self) -> bool {
         self.skip || self.default_when_null
     }
@@ -288,7 +292,7 @@ impl DeserializeAssumeOrderGenerator<'_> {
     fn generate_finalize_field(&self, field: &Field) -> syn::Expr {
         if field.skip {
             // Skipped fields are initialized with Default::default()
-            return parse_quote!(::std::default::Default::default());
+            return field.default_value();
         }
 
         let macro_internal = self.0.struct_attrs().macro_internal_path();
@@ -307,6 +311,7 @@ impl DeserializeAssumeOrderGenerator<'_> {
         });
 
         let deserialize_expr: syn::Expr = if field.default_when_null {
+            let default_value = field.default_value();
             parse_quote! {
                 <::std::option::Option<#deserializer> as #macro_internal::DeserializeValue<#frame_lifetime, #metadata_lifetime>>::deserialize(col.spec.typ(), col.slice)
                     .map_err(|err| #macro_internal::mk_row_deser_err::<Self>(
@@ -316,7 +321,7 @@ impl DeserializeAssumeOrderGenerator<'_> {
                             err,
                         }
                     ))?
-                    .unwrap_or_default()
+                    .unwrap_or_else(|| #default_value)
             }
         } else {
             parse_quote! {
@@ -533,9 +538,7 @@ impl DeserializeUnorderedGenerator<'_> {
     fn generate_finalize_field(&self, field: &Field) -> syn::Expr {
         if field.skip {
             // Skipped fields are initialized with Default::default()
-            return parse_quote! {
-                ::std::default::Default::default()
-            };
+            return field.default_value();
         }
 
         let deserialize_field = Self::deserialize_field_variable(field);
@@ -558,6 +561,7 @@ impl DeserializeUnorderedGenerator<'_> {
         let deserializer = field.deserialize_target();
 
         let deserialize_expr: syn::Expr = if field.default_when_null {
+            let default_value = field.default_value();
             parse_quote! {
                 <::std::option::Option<#deserializer> as #macro_internal::DeserializeValue<#frame_lifetime, #metadata_lifetime>>::deserialize(col.spec.typ(), col.slice)
                     .map_err(|err| {
@@ -569,7 +573,7 @@ impl DeserializeUnorderedGenerator<'_> {
                             }
                         )
                     })?
-                    .unwrap_or_default()
+                    .unwrap_or_else(|| #default_value)
             }
         } else {
             parse_quote! {
