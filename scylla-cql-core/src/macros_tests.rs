@@ -1764,6 +1764,33 @@ mod derive_macros_integration {
             }
 
             #[test]
+            fn test_udt_with_raw_ident() {
+                #[derive(scylla_macros::DeserializeValue, PartialEq, Eq, Debug)]
+                #[scylla(crate = crate)]
+                struct Udt {
+                    r#type: i32,
+                }
+
+                #[derive(scylla_macros::DeserializeValue, PartialEq, Eq, Debug)]
+                #[scylla(crate = crate, flavor = "enforce_order")]
+                struct UdtEnforceOrder {
+                    r#type: i32,
+                }
+
+                let udt_bytes = UdtSerializer::new().field(&42_i32.to_be_bytes()).finalize();
+                let typ = udt_def_with_fields([("type", ColumnType::Native(NativeType::Int))]);
+
+                assert_eq!(
+                    deserialize::<Udt>(&typ, &udt_bytes).unwrap(),
+                    Udt { r#type: 42 }
+                );
+                assert_eq!(
+                    deserialize::<UdtEnforceOrder>(&typ, &udt_bytes).unwrap(),
+                    UdtEnforceOrder { r#type: 42 }
+                );
+            }
+
+            #[test]
             fn test_udt_errors() {
                 // Loose ordering
                 {
