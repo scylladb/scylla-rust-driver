@@ -271,7 +271,7 @@ mod derive_macros_integration {
             use crate::serialize::writers::CellWriter;
             use crate::value::{Counter, CqlValue};
 
-            use super::{do_serialize, do_serialize_result};
+            use super::do_serialize;
 
             // Do not remove. It's not used in tests but we keep it here to check that
             // we properly ignore warnings about unused variables, unnecessary `mut`s
@@ -1215,7 +1215,6 @@ mod derive_macros_integration {
                 assert_eq!(reference, udt);
             }
 
-            // Raw identifiers are not unrawed, so serialization fails.
             #[test]
             fn test_udt_with_raw_ident() {
                 #[derive(SerializeValue, Debug)]
@@ -1239,23 +1238,20 @@ mod derive_macros_integration {
                     }),
                 };
 
-                let err = do_serialize_result(UdtWithRawIdent { r#type: 42 }, &typ).unwrap_err();
-                let err = err.downcast_ref::<BuiltinTypeCheckError>().unwrap();
-                assert_matches!(
-                    err.kind,
-                    BuiltinTypeCheckErrorKind::UdtError(
-                        UdtTypeCheckErrorKind::ValueMissingForUdtField { .. }
-                    )
-                );
+                let mut reference = Vec::new();
+                // Total length of the struct
+                reference.extend_from_slice(&8i32.to_be_bytes());
+                // Field 'type'
+                reference.extend_from_slice(&4i32.to_be_bytes());
+                reference.extend_from_slice(&42i32.to_be_bytes());
 
-                let err = do_serialize_result(UdtWithRawIdentEnforceOrder { r#type: 42 }, &typ)
-                    .unwrap_err();
-                let err = err.downcast_ref::<BuiltinTypeCheckError>().unwrap();
-                assert_matches!(
-                    err.kind,
-                    BuiltinTypeCheckErrorKind::UdtError(
-                        UdtTypeCheckErrorKind::FieldNameMismatch { .. }
-                    )
+                assert_eq!(
+                    reference,
+                    do_serialize(UdtWithRawIdent { r#type: 42 }, &typ)
+                );
+                assert_eq!(
+                    reference,
+                    do_serialize(UdtWithRawIdentEnforceOrder { r#type: 42 }, &typ)
                 );
             }
         }
