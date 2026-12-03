@@ -4,6 +4,7 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
+use tokio::sync::mpsc::error::TryRecvError;
 use tokio::time::Instant;
 use tracing::{debug, error};
 use uuid::Uuid;
@@ -378,8 +379,6 @@ impl<'cc> PendingFetches<'cc> {
             // that data, and reads it after the events that made the partial
             // work due, so both are subsumed.
             *plan = FetchPlan::empty();
-            // It reads every keyspace, too, so the schema tick restarts.
-            *next_refresh_deadline = deadline_after(Instant::now(), refresh_interval);
 
             debug!("Requesting metadata refresh");
             *self = PendingFetches::Full {
@@ -886,6 +885,26 @@ impl MetadataWorker {
         let mut relocation = Relocation::due_later();
 
         loop {
+            // Receive a queued refresh request before a full fetch starts, so
+            // that this fetch answers it. Waiting for the `select!` to receive
+            // it is not enough: a full fetch that is due at once (a tiny
+            // refresh interval, or one owed by the plan) starts before the
+            // `select!` and would postpone receiving until after that fetch,
+            // possibly forever.
+            if !matches!(pending_fetches, PendingFetches::Full { .. })
+                && self.pending_request.is_none()
+            {
+                match self.refresh_channel.try_recv() {
+                    Ok(request) => {
+                        self.set_pending_request(request);
+                        plan.note_full_needed();
+                    }
+                    Err(TryRecvError::Empty) => (),
+                    // The cluster was dropped, we can stop working.
+                    Err(TryRecvError::Disconnected) => return ControlFlow::Break(()),
+                }
+            }
+
             pending_fetches.start_due_fetches(
                 &mut plan,
                 &mut next_refresh_deadline,
@@ -924,6 +943,15 @@ impl MetadataWorker {
                     match fetch_outcome {
                         FetchOutcome::Full(Ok(topology_update)) => {
                             debug!("Fetched new metadata");
+                            // The full fetch read every keyspace, so the schema tick
+                            // restarts - from the completion, not the start: a fetch
+                            // slower than the interval would otherwise be followed by
+                            // another one at once, and refresh requests, which are
+                            // only received between full fetches, would starve.
+                            next_refresh_deadline = deadline_after(
+                                Instant::now(),
+                                self.cluster_metadata_refresh_interval,
+                            );
                             let metadata = topology_update.apply(&mut self.cc_establisher);
                             relocation.note_topology_change();
                             Self::handle_metadata_keyspace_errors(&mut plan, &metadata);
@@ -1032,7 +1060,7 @@ impl MetadataWorker {
                 }
 
                 // While a full fetch is in flight the deadline is irrelevant:
-                // it is reset when the next fetch starts. Once no full fetch
+                // it is reset when the fetch completes. Once no full fetch
                 // runs, a passed deadline completes this branch immediately and
                 // the starter step begins the periodic fetch.
                 _deadline_passed = tokio::time::sleep_until(next_refresh_deadline), if !full_fetch_in_flight => {
