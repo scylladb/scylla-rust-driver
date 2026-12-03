@@ -450,7 +450,7 @@ impl ClusterState {
     ///
     /// Previous topology is used to reuse connection pools and `Node` objects when possible.
     fn calculate_new_topology(
-        peers: Vec<Peer>,
+        mut peers: Vec<Peer>,
         known_nodes: &KnownNodes,
         node_config: &NodeConfig,
         host_filter: Option<&dyn HostFilter>,
@@ -459,9 +459,23 @@ impl ClusterState {
         let mut new_known_nodes: KnownNodes = HashMap::with_capacity(peers.len());
         let mut ring: Ring = Vec::new();
 
+        // Peers come in arbitrary order. Sorting makes the choice among peers
+        // with a duplicate host id (see below) stable across refreshes.
+        peers.sort_by_key(|peer| peer.address);
+
         for peer in peers {
             // Take existing Arc<Node> if possible, otherwise create new one.
             let peer_host_id = peer.host_id;
+            // Host ids must be unique. A duplicate (e.g. a stale `system.peers` row
+            // left after an IP change) would leave the ring with a node that
+            // `known_nodes` does not hold.
+            if new_known_nodes.contains_key(&peer_host_id) {
+                warn!(
+                    "Multiple peers have host id {} (ignoring the one with address {:?})",
+                    peer_host_id, peer.address
+                );
+                continue;
+            }
             let is_enabled = host_filter.is_none_or(|f| f.accept(&peer));
             let (peer_endpoint, peer_tokens) = peer.into_peer_endpoint_and_tokens();
 
@@ -1341,6 +1355,36 @@ mod tests {
                     .is_empty()
             );
         }
+    }
+
+    // Two peers sharing a host id (e.g. a stale `system.peers` row left after
+    // an IP change) must not put a node on the ring that `known_nodes` lacks.
+    #[tokio::test]
+    async fn peers_sharing_host_id_keep_ring_and_known_nodes_consistent() {
+        setup_tracing();
+
+        let host_id = Uuid::new_v4();
+        let peer = |addr: u16, token: i64| Peer {
+            tokens: vec![Token::new(token)],
+            ..make_peer(host_id, make_addr(addr), Some("dc1"), Some("r1"))
+        };
+        let state = new_cluster_state(make_metadata(vec![peer(1, 1), peer(2, 2)]), None).await;
+
+        let known = state.known_nodes().get(&host_id).unwrap();
+        assert!(
+            state
+                .locator
+                .unique_nodes_in_global_ring()
+                .iter()
+                .all(|node| Arc::ptr_eq(node, known))
+        );
+
+        // The surviving peer does not depend on the order of peers.
+        let reversed = new_cluster_state(make_metadata(vec![peer(2, 2), peer(1, 1)]), None).await;
+        assert_eq!(
+            reversed.known_nodes().get(&host_id).unwrap().address,
+            known.address
+        );
     }
 
     #[tokio::test]
