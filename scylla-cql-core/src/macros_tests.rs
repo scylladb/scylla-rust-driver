@@ -3360,6 +3360,33 @@ mod derive_macros_integration {
             }
 
             #[test]
+            fn test_struct_deserialization_with_raw_ident() {
+                #[derive(scylla_macros::DeserializeRow, PartialEq, Eq, Debug)]
+                #[scylla(crate = crate)]
+                struct TestRow {
+                    r#type: i32,
+                }
+
+                #[derive(scylla_macros::DeserializeRow, PartialEq, Eq, Debug)]
+                #[scylla(crate = crate, flavor = "enforce_order")]
+                struct TestRowEnforceOrder {
+                    r#type: i32,
+                }
+
+                let row_bytes = serialize_cells([Some(&42_i32.to_be_bytes())]);
+                let specs = [spec("type", ColumnType::Native(NativeType::Int))];
+
+                assert_eq!(
+                    deserialize::<TestRow>(&specs, &row_bytes).unwrap(),
+                    TestRow { r#type: 42 }
+                );
+                assert_eq!(
+                    deserialize::<TestRowEnforceOrder>(&specs, &row_bytes).unwrap(),
+                    TestRowEnforceOrder { r#type: 42 }
+                );
+            }
+
+            #[test]
             fn test_struct_deserialization_errors() {
                 // Loose ordering
                 {
