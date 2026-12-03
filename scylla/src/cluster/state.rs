@@ -450,7 +450,7 @@ impl ClusterState {
     ///
     /// Previous topology is used to reuse connection pools and `Node` objects when possible.
     fn calculate_new_topology(
-        peers: Vec<Peer>,
+        mut peers: Vec<Peer>,
         known_nodes: &KnownNodes,
         node_config: &NodeConfig,
         host_filter: Option<&dyn HostFilter>,
@@ -458,6 +458,10 @@ impl ClusterState {
         // Create new updated known_nodes and ring
         let mut new_known_nodes: KnownNodes = HashMap::with_capacity(peers.len());
         let mut ring: Ring = Vec::new();
+
+        // Peers come in arbitrary order. Sorting makes the choice among peers
+        // with a duplicate host id (see below) stable across refreshes.
+        peers.sort_by_key(|peer| peer.address);
 
         for peer in peers {
             // Take existing Arc<Node> if possible, otherwise create new one.
@@ -1373,6 +1377,13 @@ mod tests {
                 .unique_nodes_in_global_ring()
                 .iter()
                 .all(|node| Arc::ptr_eq(node, known))
+        );
+
+        // The surviving peer does not depend on the order of peers.
+        let reversed = new_cluster_state(make_metadata(vec![peer(2, 2), peer(1, 1)]), None).await;
+        assert_eq!(
+            reversed.known_nodes().get(&host_id).unwrap().address,
+            known.address
         );
     }
 
