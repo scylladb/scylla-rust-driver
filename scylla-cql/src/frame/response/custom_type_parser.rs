@@ -581,6 +581,32 @@ mod tests {
     }
 
     #[test]
+    fn test_date_type_and_simple_date_type() {
+        // BUG (#2131): legacy `DateType` is a timestamp, not a CQL date.
+        let tests = vec![
+            (
+                "org.apache.cassandra.db.marshal.DateType",
+                ColumnType::Native(NativeType::Date),
+            ),
+            (
+                "org.apache.cassandra.db.marshal.VectorType(org.apache.cassandra.db.marshal.DateType, 2)",
+                ColumnType::Vector {
+                    typ: Box::new(ColumnType::Native(NativeType::Date)),
+                    dimensions: 2,
+                },
+            ),
+            (
+                "org.apache.cassandra.db.marshal.SimpleDateType",
+                ColumnType::Native(NativeType::Date),
+            ),
+        ];
+
+        for (input, expected) in tests {
+            assert_eq!(CustomTypeParser::parse(input), Ok(expected));
+        }
+    }
+
+    #[test]
     fn test_custom_cassandra_type_parser_errors() {
         assert_eq!(
             CustomTypeParser::parse("org.apache.cassandra.db.marshal.RandomType"),
