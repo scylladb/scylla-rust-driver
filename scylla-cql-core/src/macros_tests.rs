@@ -2714,7 +2714,6 @@ mod derive_macros_integration {
                 assert_eq!(reference, row);
             }
 
-            // Raw identifiers are not unrawed, so serialization fails.
             #[test]
             fn test_row_serialization_with_raw_idents() {
                 #[derive(SerializeRow, Debug)]
@@ -2730,28 +2729,15 @@ mod derive_macros_integration {
                 }
 
                 let spec = [spec("type", ColumnType::Native(NativeType::Int))];
-                let ctx = RowSerializationContext::from_specs(&spec);
+                let reference = do_serialize((42i32,), &spec);
 
-                let mut data = Vec::new();
-                let mut writer = RowWriter::new(&mut data);
-                let err = RowWithRawIdent { r#type: 42 }
-                    .serialize(&ctx, &mut writer)
-                    .unwrap_err();
-                let err = err.downcast_ref::<BuiltinTypeCheckError>().unwrap();
-                assert_matches!(
-                    err.kind,
-                    BuiltinTypeCheckErrorKind::ValueMissingForColumn { .. }
+                assert_eq!(
+                    reference,
+                    do_serialize(RowWithRawIdent { r#type: 42 }, &spec)
                 );
-
-                let mut data = Vec::new();
-                let mut writer = RowWriter::new(&mut data);
-                let err = RowWithRawIdentEnforceOrder { r#type: 42 }
-                    .serialize(&ctx, &mut writer)
-                    .unwrap_err();
-                let err = err.downcast_ref::<BuiltinTypeCheckError>().unwrap();
-                assert_matches!(
-                    err.kind,
-                    BuiltinTypeCheckErrorKind::ColumnNameMismatch { .. }
+                assert_eq!(
+                    reference,
+                    do_serialize(RowWithRawIdentEnforceOrder { r#type: 42 }, &spec)
                 );
             }
 
