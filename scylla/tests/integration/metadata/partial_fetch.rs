@@ -25,8 +25,9 @@ use tracing::info;
 
 use crate::utils::{
     PerformDDL as _, inject_keyspace_drop_event, inject_status_change_down,
-    inject_status_change_up, inject_topology_change_new_node, setup_tracing,
-    test_with_3_node_cluster, unique_keyspace_name, wait_until_all_nodes_are_connected,
+    inject_status_change_up, inject_topology_change_moved_node, inject_topology_change_new_node,
+    setup_tracing, test_with_3_node_cluster, unique_keyspace_name,
+    wait_until_all_nodes_are_connected,
 };
 
 /// The requests a partial topology fetch issues: one for `system.peers` and one
@@ -65,6 +66,13 @@ struct MetadataRequestFeedback {
 #[tokio::test]
 async fn topology_change_event_triggers_only_a_topology_fetch() {
     assert_event_triggers_only_a_topology_fetch(inject_topology_change_new_node).await;
+}
+
+/// A MOVED_NODE event is part of the protocol and must be handled like any other
+/// TOPOLOGY_CHANGE; it must not break the control connection.
+#[tokio::test]
+async fn topology_change_moved_node_event_triggers_only_a_topology_fetch() {
+    assert_event_triggers_only_a_topology_fetch(inject_topology_change_moved_node).await;
 }
 
 /// A STATUS_CHANGE UP event must trigger a partial topology fetch too.

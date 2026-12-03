@@ -31,12 +31,16 @@ pub enum Event {
 
 /// Event that notifies about changes in the cluster topology.
 #[derive(Debug)]
+// Variant names follow the protocol's NEW_NODE, REMOVED_NODE and MOVED_NODE.
+#[expect(clippy::enum_variant_names)]
 #[non_exhaustive]
 pub enum TopologyChangeEvent {
     /// A new node was added to the cluster.
     NewNode(SocketAddr),
     /// A node was removed from the cluster.
     RemovedNode(SocketAddr),
+    /// A node was moved to a different position in the token ring.
+    MovedNode(SocketAddr),
 }
 
 /// Event that notifies about changes in the nodes' status.
@@ -342,6 +346,7 @@ impl TopologyChangeEvent {
         match type_of_change {
             "NEW_NODE" => Ok(Self::NewNode(addr)),
             "REMOVED_NODE" => Ok(Self::RemovedNode(addr)),
+            "MOVED_NODE" => Ok(Self::MovedNode(addr)),
             _ => Err(ClusterChangeEventParseError::UnknownTypeOfChange(
                 type_of_change.to_string(),
             )),
@@ -414,5 +419,27 @@ impl ClientRoutesChangeEvent {
             connection_ids,
             host_ids,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::SocketAddr;
+
+    use std::assert_matches;
+
+    use super::*;
+
+    #[test]
+    fn topology_change_moved_node() {
+        let addr = SocketAddr::from(([127, 0, 0, 1], 9042));
+        let mut body = Vec::new();
+        types::write_string("MOVED_NODE", &mut body).unwrap();
+        types::write_inet(addr, &mut body);
+
+        assert_matches!(
+            TopologyChangeEvent::deserialize(&mut &body[..]),
+            Ok(TopologyChangeEvent::MovedNode(a)) if a == addr
+        );
     }
 }
