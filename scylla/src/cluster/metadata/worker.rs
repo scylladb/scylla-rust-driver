@@ -1309,10 +1309,16 @@ impl MetadataWorker {
     }
 }
 
-/// `start + interval`, saturating to "now" on overflow (as good as any instant
-/// that far in the future).
+/// `start + interval`, with `interval` capped at about 30 years, so that a huge
+/// interval means "never" rather than overflowing `Instant` (which would otherwise
+/// have to saturate to "now" and make the worker busy-loop).
 fn deadline_after(start: Instant, interval: Duration) -> Instant {
-    start.checked_add(interval).unwrap_or_else(Instant::now)
+    // Same cap as Tokio's `safe_delay` (`tokio::time`), which it applies to the
+    // durations of `sleep` and `interval`. Larger values overflow `Instant`
+    // on some platforms (100 years on FreeBSD, 1000 on macOS), so adding the
+    // capped interval to a current instant cannot panic.
+    const MAX_INTERVAL: Duration = Duration::from_secs(86400 * 365 * 30);
+    start + interval.min(MAX_INTERVAL)
 }
 
 #[cfg(test)]
@@ -1564,13 +1570,13 @@ mod tests {
         assert!(matches!(plan, FetchPlan::Full));
     }
 
-    // Reproduces #2136: an overflowing interval yields a deadline that is already
-    // due, which makes the worker refresh in a busy loop.
+    // Regression test for #2136: an overflowing interval used to yield a deadline
+    // that is already due, which made the worker refresh in a busy loop.
     #[test]
-    fn deadline_after_overflow_is_due_immediately() {
+    fn deadline_after_overflow_is_far_in_the_future() {
         let day = std::time::Duration::from_secs(24 * 60 * 60);
         let start = tokio::time::Instant::now();
         let deadline = deadline_after(start, std::time::Duration::MAX);
-        assert!(deadline < start + day);
+        assert!(deadline > start + day);
     }
 }
