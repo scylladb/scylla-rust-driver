@@ -416,3 +416,26 @@ impl ClientRoutesChangeEvent {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::net::SocketAddr;
+
+    use std::assert_matches;
+
+    use super::*;
+
+    #[test]
+    fn topology_change_moved_node() {
+        let addr = SocketAddr::from(([127, 0, 0, 1], 9042));
+        let mut body = Vec::new();
+        types::write_string("MOVED_NODE", &mut body).unwrap();
+        types::write_inet(addr, &mut body);
+
+        // MOVED_NODE is defined by the protocol, but is currently rejected.
+        assert_matches!(
+            TopologyChangeEvent::deserialize(&mut &body[..]),
+            Err(ClusterChangeEventParseError::UnknownTypeOfChange(t)) if t == "MOVED_NODE"
+        );
+    }
+}
