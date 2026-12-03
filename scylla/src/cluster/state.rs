@@ -1343,6 +1343,30 @@ mod tests {
         }
     }
 
+    // Two peers sharing a host id (e.g. a stale `system.peers` row left after
+    // an IP change) must not put a node on the ring that `known_nodes` lacks.
+    #[tokio::test]
+    async fn peers_sharing_host_id_leave_ring_node_missing_from_known_nodes() {
+        setup_tracing();
+
+        let host_id = Uuid::new_v4();
+        let peer = |addr: u16, token: i64| Peer {
+            tokens: vec![Token::new(token)],
+            ..make_peer(host_id, make_addr(addr), Some("dc1"), Some("r1"))
+        };
+        let state = new_cluster_state(make_metadata(vec![peer(1, 1), peer(2, 2)]), None).await;
+
+        // BUG: the ring holds a node that `known_nodes` lost.
+        let known = state.known_nodes().get(&host_id).unwrap();
+        assert!(
+            state
+                .locator
+                .unique_nodes_in_global_ring()
+                .iter()
+                .any(|node| !Arc::ptr_eq(node, known))
+        );
+    }
+
     #[tokio::test]
     async fn shares_enabled_node_with_detects_carried_over_nodes() {
         setup_tracing();
