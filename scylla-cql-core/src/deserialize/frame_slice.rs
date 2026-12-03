@@ -239,6 +239,9 @@ impl<'frame> FrameSlice<'frame> {
     /// If this slice is empty, returns `Ok(None)`.
     /// Otherwise, if the slice does not contain enough data, it returns `Err`.
     /// If the operation fails then the slice remains unchanged.
+    #[deprecated(
+        note = "An empty slice is reported as null, which hides empty values and truncated data. Use `read_exact_bytes` instead."
+    )]
     #[inline]
     pub fn read_n_bytes(
         &mut self,
