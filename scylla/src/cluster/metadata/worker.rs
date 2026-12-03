@@ -378,8 +378,6 @@ impl<'cc> PendingFetches<'cc> {
             // that data, and reads it after the events that made the partial
             // work due, so both are subsumed.
             *plan = FetchPlan::empty();
-            // It reads every keyspace, too, so the schema tick restarts.
-            *next_refresh_deadline = deadline_after(Instant::now(), refresh_interval);
 
             debug!("Requesting metadata refresh");
             *self = PendingFetches::Full {
@@ -924,6 +922,15 @@ impl MetadataWorker {
                     match fetch_outcome {
                         FetchOutcome::Full(Ok(topology_update)) => {
                             debug!("Fetched new metadata");
+                            // The full fetch read every keyspace, so the schema tick
+                            // restarts - from the completion, not the start: a fetch
+                            // slower than the interval would otherwise be followed by
+                            // another one at once, and refresh requests, which are
+                            // only received between full fetches, would starve.
+                            next_refresh_deadline = deadline_after(
+                                Instant::now(),
+                                self.cluster_metadata_refresh_interval,
+                            );
                             let metadata = topology_update.apply(&mut self.cc_establisher);
                             relocation.note_topology_change();
                             Self::handle_metadata_keyspace_errors(&mut plan, &metadata);
@@ -1032,7 +1039,7 @@ impl MetadataWorker {
                 }
 
                 // While a full fetch is in flight the deadline is irrelevant:
-                // it is reset when the next fetch starts. Once no full fetch
+                // it is reset when the fetch completes. Once no full fetch
                 // runs, a passed deadline completes this branch immediately and
                 // the starter step begins the periodic fetch.
                 _deadline_passed = tokio::time::sleep_until(next_refresh_deadline), if !full_fetch_in_flight => {

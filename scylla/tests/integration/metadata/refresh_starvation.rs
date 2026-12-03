@@ -56,10 +56,12 @@ async fn refresh_request_is_served_despite_slow_periodic_fetches() {
             // A periodic fetch is in flight now.
             fetch_started_rx.recv().await.unwrap();
 
-            // BUG (#2126): every periodic fetch outlasts the interval, so the
-            // next one starts right away and the request is never received.
-            let refresh = tokio::time::timeout(REFRESH_TIMEOUT, session.refresh_metadata()).await;
-            assert!(refresh.is_err(), "refresh request unexpectedly served");
+            // Every periodic fetch outlasts the interval; the request must
+            // still be received between two of them.
+            tokio::time::timeout(REFRESH_TIMEOUT, session.refresh_metadata())
+                .await
+                .expect("refresh request starved by periodic fetches")
+                .unwrap();
 
             running_proxy
         },
