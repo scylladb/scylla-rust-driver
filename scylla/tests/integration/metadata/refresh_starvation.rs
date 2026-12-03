@@ -2,6 +2,7 @@
 //! must not starve explicit refresh requests.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use scylla::client::session_builder::SessionBuilder;
@@ -24,7 +25,24 @@ const REFRESH_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[tokio::test]
 async fn refresh_request_is_served_despite_slow_periodic_fetches() {
+    assert!(refresh_is_served_with_interval(REFRESH_INTERVAL).await);
+}
+
+/// The same with the shortest possible interval: the next periodic fetch is
+/// due the moment the previous one completes.
+#[tokio::test]
+async fn refresh_request_is_served_with_zero_refresh_interval() {
+    // BUG (#2126): the request is never received.
+    assert!(!refresh_is_served_with_interval(Duration::ZERO).await);
+}
+
+/// Whether an explicit refresh request is served within [`REFRESH_TIMEOUT`],
+/// while every periodic fetch takes longer than `interval`.
+async fn refresh_is_served_with_interval(interval: Duration) -> bool {
     setup_tracing();
+
+    let served = Arc::new(AtomicBool::new(false));
+    let served_in_test = Arc::clone(&served);
 
     let res = test_with_3_node_cluster(
         ShardAwareness::QueryNode,
@@ -34,7 +52,7 @@ async fn refresh_request_is_served_despite_slow_periodic_fetches() {
                 .address_translator(Arc::new(translation_map.clone()))
                 .fetch_schema_metadata(false)
                 .periodic_metadata_fetch_mode(PeriodicFetchMode::FullMetadata)
-                .cluster_metadata_refresh_interval(REFRESH_INTERVAL)
+                .cluster_metadata_refresh_interval(interval)
                 .build()
                 .await
                 .unwrap();
@@ -58,10 +76,12 @@ async fn refresh_request_is_served_despite_slow_periodic_fetches() {
 
             // Every periodic fetch outlasts the interval; the request must
             // still be received between two of them.
-            tokio::time::timeout(REFRESH_TIMEOUT, session.refresh_metadata())
-                .await
-                .expect("refresh request starved by periodic fetches")
-                .unwrap();
+            if let Ok(refresh) =
+                tokio::time::timeout(REFRESH_TIMEOUT, session.refresh_metadata()).await
+            {
+                refresh.unwrap();
+                served_in_test.store(true, Ordering::Relaxed);
+            }
 
             running_proxy
         },
@@ -73,4 +93,6 @@ async fn refresh_request_is_served_despite_slow_periodic_fetches() {
         Err(ProxyError::Worker(WorkerError::DriverDisconnected(_))) => (),
         Err(err) => panic!("{}", err),
     }
+
+    served.load(Ordering::Relaxed)
 }
