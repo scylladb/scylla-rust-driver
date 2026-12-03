@@ -883,17 +883,24 @@ impl TryFrom<chrono_04::NaiveTime> for CqlTime {
     type Error = ValueOverflow;
 
     fn try_from(value: chrono_04::NaiveTime) -> Result<Self, Self::Error> {
+        use chrono_04::Timelike;
+
+        // chrono encodes a leap second as nanosecond() >= 1_000_000_000.
+        // CQL `time` can't represent it, and the duration since midnight
+        // would silently turn it into the next second.
+        if value.nanosecond() >= 1_000_000_000 {
+            return Err(ValueOverflow);
+        }
+
         let nanos = value
             .signed_duration_since(chrono_04::NaiveTime::MIN)
             .num_nanoseconds()
             .unwrap();
 
-        // Value can exceed max CQL time in case of leap second
-        if nanos <= 86399999999999 {
-            Ok(Self(nanos))
-        } else {
-            Err(ValueOverflow)
-        }
+        // NaiveTime is within [00:00:00, 23:59:59.999999999] once leap seconds
+        // are excluded, so the duration since midnight is at most 86399999999999 ns.
+        debug_assert!(nanos <= 86399999999999);
+        Ok(Self(nanos))
     }
 }
 

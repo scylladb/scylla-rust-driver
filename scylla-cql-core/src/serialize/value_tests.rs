@@ -1186,12 +1186,13 @@ fn naive_time_04_serialization() {
         BuiltinSerializationErrorKind::ValueOverflow
     );
 
-    // BUG (#2130): a leap second not in the last minute of the day is
-    // silently serialized as a different time (12:34:60.5 -> 12:35:00.5).
+    // Leap second outside the last minute of the day must also fail.
     let leap_second = NaiveTime::from_hms_nano_opt(12, 34, 59, 1_500_000_000).unwrap();
-    let bytes = do_serialize(leap_second, &ColumnType::Native(NativeType::Time));
-    let nanos = ((12 * 60 + 35) * 60) * 1_000_000_000i64 + 500_000_000;
-    assert_eq!(&bytes[4..], &nanos.to_be_bytes());
+    let err = do_serialize_err(leap_second, &ColumnType::Native(NativeType::Time));
+    assert_matches!(
+        get_ser_err(&err).kind,
+        BuiltinSerializationErrorKind::ValueOverflow
+    );
 }
 
 #[cfg(feature = "time-03")]
