@@ -1326,7 +1326,7 @@ mod tests {
 
     use super::{
         ClientRoutesFetchRequest, FetchOutcome, FetchPlan, LastKeyspaceChange, PendingFetches,
-        SchemaFetchRequest, TopologyUpdateGuard,
+        SchemaFetchRequest, TopologyUpdateGuard, deadline_after,
     };
 
     fn poll_once(pending_fetches: &mut PendingFetches<'_>) -> Poll<FetchOutcome> {
@@ -1562,5 +1562,15 @@ mod tests {
         plan.note_client_routes(client_routes_request());
         plan.note_schema("ks".to_owned(), LastKeyspaceChange::Altered);
         assert!(matches!(plan, FetchPlan::Full));
+    }
+
+    // Reproduces #2136: an overflowing interval yields a deadline that is already
+    // due, which makes the worker refresh in a busy loop.
+    #[test]
+    fn deadline_after_overflow_is_due_immediately() {
+        let day = std::time::Duration::from_secs(24 * 60 * 60);
+        let start = tokio::time::Instant::now();
+        let deadline = deadline_after(start, std::time::Duration::MAX);
+        assert!(deadline < start + day);
     }
 }
