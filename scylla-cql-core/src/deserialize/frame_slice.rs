@@ -207,6 +207,32 @@ impl<'frame> FrameSlice<'frame> {
         }))
     }
 
+    /// Reads and consumes exactly `count` bytes from the beginning of the frame,
+    /// returning a subslice that encompasses them.
+    ///
+    /// Unlike [`read_cql_bytes`](Self::read_cql_bytes), there is no length prefix
+    /// here, so there is no way to encode null. `count == 0` yields an empty
+    /// (non-null) slice. If the slice does not contain enough data, returns `Err`
+    /// and leaves the slice unchanged.
+    #[inline]
+    pub fn read_exact_bytes(
+        &mut self,
+        count: usize,
+    ) -> Result<FrameSlice<'frame>, LowLevelDeserializationError> {
+        // We copy the slice reference, not to mutate the FrameSlice in case of an error.
+        let mut slice = self.frame_subslice;
+
+        let cql_bytes = types::read_raw_bytes(count, &mut slice)?;
+
+        // `read_raw_bytes` hasn't failed, so now we must update the FrameSlice.
+        self.frame_subslice = slice;
+
+        Ok(Self {
+            frame_subslice: cql_bytes,
+            original_frame: self.original_frame,
+        })
+    }
+
     /// Reads and consumes a fixed number of bytes from the beginning of the frame,
     /// returning a subslice that encompasses them.
     ///
@@ -222,18 +248,7 @@ impl<'frame> FrameSlice<'frame> {
             return Ok(None);
         }
 
-        // We copy the slice reference, not to mutate the FrameSlice in case of an error.
-        let mut slice = self.frame_subslice;
-
-        let cql_bytes = types::read_raw_bytes(count, &mut slice)?;
-
-        // `read_raw_bytes` hasn't failed, so now we must update the FrameSlice.
-        self.frame_subslice = slice;
-
-        Ok(Some(Self {
-            frame_subslice: cql_bytes,
-            original_frame: self.original_frame,
-        }))
+        self.read_exact_bytes(count).map(Some)
     }
 }
 

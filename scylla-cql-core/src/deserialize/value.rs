@@ -1305,8 +1305,7 @@ where
     /// check and a `Result<Option<FrameSlice>>` to build and match - which for
     /// a 1536-dimension `vector<float>` is most of the work.
     pub fn into_vec(mut self) -> Result<Vec<T>, DeserializationError> {
-        // A zero length would make `chunks_exact` panic, and `next` treats such
-        // elements differently anyway (an empty slice reads as `None`).
+        // A zero length would make `chunks_exact` panic.
         let Some(element_length) = self.element_length.filter(|&len| len > 0) else {
             return collect_exact_vec(self);
         };
@@ -1343,14 +1342,14 @@ where
         element_length: usize,
     ) -> Option<<Self as Iterator>::Item> {
         self.remaining = self.remaining.checked_sub(1)?;
-        let raw = self.slice.read_n_bytes(element_length).map_err(|err| {
+        let raw = self.slice.read_exact_bytes(element_length).map_err(|err| {
             mk_deser_err::<Self>(
                 self.collection_type,
                 BuiltinDeserializationErrorKind::RawCqlBytesReadError(err),
             )
         });
         Some(raw.and_then(|raw| {
-            T::deserialize(self.element_type, raw).map_err(|err| {
+            T::deserialize(self.element_type, Some(raw)).map_err(|err| {
                 mk_deser_err::<Self>(
                     self.collection_type,
                     VectorDeserializationErrorKind::ElementDeserializationFailed(err),
@@ -1379,7 +1378,7 @@ where
                 })
             })
             .and_then(|size: usize| {
-                self.slice.read_n_bytes(size).map_err(|err| {
+                self.slice.read_exact_bytes(size).map_err(|err| {
                     mk_deser_err::<Self>(
                         self.collection_type,
                         BuiltinDeserializationErrorKind::RawCqlBytesReadError(err),
@@ -1388,7 +1387,7 @@ where
             });
 
         Some(raw.and_then(|raw| {
-            T::deserialize(self.element_type, raw).map_err(|err| {
+            T::deserialize(self.element_type, Some(raw)).map_err(|err| {
                 mk_deser_err::<Self>(
                     self.collection_type,
                     VectorDeserializationErrorKind::ElementDeserializationFailed(err),
@@ -1426,7 +1425,7 @@ where
             }
             if n > 0 {
                 let bytes_to_skip = n * element_length;
-                if let Err(err) = self.slice.read_n_bytes(bytes_to_skip) {
+                if let Err(err) = self.slice.read_exact_bytes(bytes_to_skip) {
                     // We checked that `n < self.remaining`, so this won't cause
                     // negative overflow.
                     self.remaining -= n + 1;
