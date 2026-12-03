@@ -271,7 +271,7 @@ mod derive_macros_integration {
             use crate::serialize::writers::CellWriter;
             use crate::value::{Counter, CqlValue};
 
-            use super::do_serialize;
+            use super::{do_serialize, do_serialize_result};
 
             // Do not remove. It's not used in tests but we keep it here to check that
             // we properly ignore warnings about unused variables, unnecessary `mut`s
@@ -1213,6 +1213,50 @@ mod derive_macros_integration {
                 let udt = do_serialize(value, &typ);
 
                 assert_eq!(reference, udt);
+            }
+
+            // Raw identifiers are not unrawed, so serialization fails.
+            #[test]
+            fn test_udt_with_raw_ident() {
+                #[derive(SerializeValue, Debug)]
+                #[scylla(crate = crate)]
+                struct UdtWithRawIdent {
+                    r#type: i32,
+                }
+
+                #[derive(SerializeValue, Debug)]
+                #[scylla(crate = crate, flavor = "enforce_order")]
+                struct UdtWithRawIdentEnforceOrder {
+                    r#type: i32,
+                }
+
+                let typ = ColumnType::UserDefinedType {
+                    frozen: false,
+                    definition: Arc::new(UserDefinedType {
+                        name: "typ".into(),
+                        keyspace: "ks".into(),
+                        field_types: vec![("type".into(), ColumnType::Native(NativeType::Int))],
+                    }),
+                };
+
+                let err = do_serialize_result(UdtWithRawIdent { r#type: 42 }, &typ).unwrap_err();
+                let err = err.downcast_ref::<BuiltinTypeCheckError>().unwrap();
+                assert_matches!(
+                    err.kind,
+                    BuiltinTypeCheckErrorKind::UdtError(
+                        UdtTypeCheckErrorKind::ValueMissingForUdtField { .. }
+                    )
+                );
+
+                let err = do_serialize_result(UdtWithRawIdentEnforceOrder { r#type: 42 }, &typ)
+                    .unwrap_err();
+                let err = err.downcast_ref::<BuiltinTypeCheckError>().unwrap();
+                assert_matches!(
+                    err.kind,
+                    BuiltinTypeCheckErrorKind::UdtError(
+                        UdtTypeCheckErrorKind::FieldNameMismatch { .. }
+                    )
+                );
             }
         }
 
