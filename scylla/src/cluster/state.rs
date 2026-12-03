@@ -462,6 +462,16 @@ impl ClusterState {
         for peer in peers {
             // Take existing Arc<Node> if possible, otherwise create new one.
             let peer_host_id = peer.host_id;
+            // Host ids must be unique. A duplicate (e.g. a stale `system.peers` row
+            // left after an IP change) would leave the ring with a node that
+            // `known_nodes` does not hold.
+            if new_known_nodes.contains_key(&peer_host_id) {
+                warn!(
+                    "Multiple peers have host id {} (ignoring the one with address {:?})",
+                    peer_host_id, peer.address
+                );
+                continue;
+            }
             let is_enabled = host_filter.is_none_or(|f| f.accept(&peer));
             let (peer_endpoint, peer_tokens) = peer.into_peer_endpoint_and_tokens();
 
@@ -1346,7 +1356,7 @@ mod tests {
     // Two peers sharing a host id (e.g. a stale `system.peers` row left after
     // an IP change) must not put a node on the ring that `known_nodes` lacks.
     #[tokio::test]
-    async fn peers_sharing_host_id_leave_ring_node_missing_from_known_nodes() {
+    async fn peers_sharing_host_id_keep_ring_and_known_nodes_consistent() {
         setup_tracing();
 
         let host_id = Uuid::new_v4();
@@ -1356,14 +1366,13 @@ mod tests {
         };
         let state = new_cluster_state(make_metadata(vec![peer(1, 1), peer(2, 2)]), None).await;
 
-        // BUG: the ring holds a node that `known_nodes` lost.
         let known = state.known_nodes().get(&host_id).unwrap();
         assert!(
             state
                 .locator
                 .unique_nodes_in_global_ring()
                 .iter()
-                .any(|node| !Arc::ptr_eq(node, known))
+                .all(|node| Arc::ptr_eq(node, known))
         );
     }
 
