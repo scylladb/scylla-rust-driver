@@ -1467,13 +1467,11 @@ async fn test_pager_drop_cancels_in_flight_page_fetch() {
             withheld_rx.recv().await.unwrap();
             drop(pager);
 
-            // Currently the worker is not cancelled and holds the policy forever.
+            // Dropping the pager cancels the worker, which releases the policy.
             tracker.close();
-            let released = tokio::time::timeout(Duration::from_millis(500), tracker.wait()).await;
-            assert!(
-                released.is_err(),
-                "worker released the policy; the pager drop bug seems fixed"
-            );
+            tokio::time::timeout(Duration::from_secs(10), tracker.wait())
+                .await
+                .expect("worker still holds the policy after the pager was dropped");
 
             running_proxy
         },
