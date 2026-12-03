@@ -370,6 +370,35 @@ fn test_deserialize_vector() {
     );
 }
 
+// Currently asserts the WRONG behavior: empty trailing elements are read as null.
+#[test]
+fn test_deserialize_vector_empty_last_element() {
+    let typ = ColumnType::Vector {
+        typ: Box::new(ColumnType::Native(NativeType::Text)),
+        dimensions: 2,
+    };
+    // vector<text, 2> = ["", ""]: each element is a zero vint length.
+    let buf = make_bytes(&[0, 0]);
+    // Should be [Some(""), Some("")].
+    assert_eq!(
+        deserialize::<Vec<Option<String>>>(&typ, &buf).unwrap(),
+        vec![Some(String::new()), None]
+    );
+    // Should succeed.
+    deserialize::<Vec<String>>(&typ, &buf).unwrap_err();
+
+    // vector<int, 1> with no element bytes is truncated, not null.
+    let typ = ColumnType::Vector {
+        typ: Box::new(ColumnType::Native(Int)),
+        dimensions: 1,
+    };
+    // Should fail.
+    assert_eq!(
+        deserialize::<Vec<Option<i32>>>(&typ, &make_bytes(&[])).unwrap(),
+        vec![None]
+    );
+}
+
 // Tests for VectorIterator::nth, covering both code paths:
 //   - fast path: fixed-size element types (element_length = Some(n)), where nth skips
 //     n * element_length bytes in one shot without deserializing skipped elements.
