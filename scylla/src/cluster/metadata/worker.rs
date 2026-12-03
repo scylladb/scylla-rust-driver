@@ -4,6 +4,7 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
+use tokio::sync::mpsc::error::TryRecvError;
 use tokio::time::Instant;
 use tracing::{debug, error};
 use uuid::Uuid;
@@ -884,6 +885,26 @@ impl MetadataWorker {
         let mut relocation = Relocation::due_later();
 
         loop {
+            // Receive a queued refresh request before a full fetch starts, so
+            // that this fetch answers it. Waiting for the `select!` to receive
+            // it is not enough: a full fetch that is due at once (a tiny
+            // refresh interval, or one owed by the plan) starts before the
+            // `select!` and would postpone receiving until after that fetch,
+            // possibly forever.
+            if !matches!(pending_fetches, PendingFetches::Full { .. })
+                && self.pending_request.is_none()
+            {
+                match self.refresh_channel.try_recv() {
+                    Ok(request) => {
+                        self.set_pending_request(request);
+                        plan.note_full_needed();
+                    }
+                    Err(TryRecvError::Empty) => (),
+                    // The cluster was dropped, we can stop working.
+                    Err(TryRecvError::Disconnected) => return ControlFlow::Break(()),
+                }
+            }
+
             pending_fetches.start_due_fetches(
                 &mut plan,
                 &mut next_refresh_deadline,

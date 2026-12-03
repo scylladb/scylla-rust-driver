@@ -32,8 +32,7 @@ async fn refresh_request_is_served_despite_slow_periodic_fetches() {
 /// due the moment the previous one completes.
 #[tokio::test]
 async fn refresh_request_is_served_with_zero_refresh_interval() {
-    // BUG (#2126): the request is never received.
-    assert!(!refresh_is_served_with_interval(Duration::ZERO).await);
+    assert!(refresh_is_served_with_interval(Duration::ZERO).await);
 }
 
 /// Whether an explicit refresh request is served within [`REFRESH_TIMEOUT`],
