@@ -13,6 +13,8 @@ use futures::Stream;
 use slot_channel::{SlotReceiver, SlotSender, slot_channel};
 use std::result::Result;
 use thiserror::Error;
+use tokio::task::JoinHandle;
+use tokio_util::task::AbortOnDropHandle;
 use tracing::{Instrument, warn};
 use uuid::Uuid;
 
@@ -687,6 +689,26 @@ impl SingleConnectionPagingExecutor {
     }
 }
 
+/// The receiving side of a pager's worker, with the worker's task.
+///
+/// The worker is aborted when this is dropped: it can only notice the dropped
+/// receiver when sending a page, so a worker awaiting a page response
+/// (possibly without a timeout) would otherwise keep running.
+#[derive(Debug)]
+struct PageReceiver {
+    receiver: SlotReceiver<ResultNextPage>,
+    _worker: AbortOnDropHandle<()>,
+}
+
+impl PageReceiver {
+    fn new(receiver: SlotReceiver<ResultNextPage>, worker: JoinHandle<()>) -> Self {
+        Self {
+            receiver,
+            _worker: AbortOnDropHandle::new(worker),
+        }
+    }
+}
+
 /// A channel holding a single item, through which a pager's worker hands
 /// pages over to the [`QueryPager`].
 ///
@@ -933,7 +955,7 @@ fn first_page_coordinators(first: Option<Coordinator>, more_pages: bool) -> Vec<
 pub struct QueryPager {
     current_page: RawRowLendingIterator,
     // `None` if the first page was the only one.
-    page_receiver: Option<SlotReceiver<ResultNextPage>>,
+    page_receiver: Option<PageReceiver>,
     tracing_ids: Vec<Uuid>,
     request_coordinators: Vec<Coordinator>,
 }
@@ -1018,7 +1040,7 @@ impl QueryPager {
         let Some(page_receiver) = s.page_receiver.as_mut() else {
             return Poll::Ready(None);
         };
-        let received_page = ready_some_ok!(page_receiver.poll_recv(cx));
+        let received_page = ready_some_ok!(page_receiver.receiver.poll_recv(cx));
 
         s.current_page = RawRowLendingIterator::new(received_page.rows);
 
@@ -1151,8 +1173,7 @@ If you are using this API, you are probably doing something wrong."
                         .query_remaining_pages(sender, page_query, routing_info, span_creator)
                         .await;
                 };
-                let _worker_handle = tokio::task::spawn(worker_task);
-                Some(receiver)
+                Some(PageReceiver::new(receiver, tokio::task::spawn(worker_task)))
             }
         };
 
@@ -1350,8 +1371,7 @@ If you are using this API, you are probably doing something wrong."
                         .query_remaining_pages(sender, page_query, routing_info, span_creator)
                         .await;
                 };
-                let _worker_handle = tokio::task::spawn(worker_task);
-                Some(receiver)
+                Some(PageReceiver::new(receiver, tokio::task::spawn(worker_task)))
             }
         };
 
@@ -1413,8 +1433,7 @@ If you are using this API, you are probably doing something wrong."
                 let worker_task =
                     async move { executor.fetch_remaining_pages(state, sender).await }
                         .instrument(parent_span);
-                let _worker_handle = tokio::task::spawn(worker_task);
-                Some(receiver)
+                Some(PageReceiver::new(receiver, tokio::task::spawn(worker_task)))
             }
         };
 
@@ -1434,7 +1453,7 @@ If you are using this API, you are probably doing something wrong."
 
     async fn new_from_first_page(
         first_page: FirstReceivedPage,
-        receiver: Option<SlotReceiver<ResultNextPage>>,
+        receiver: Option<PageReceiver>,
         session: &Session,
     ) -> Result<Self, PagerExecutionError> {
         let tracing_ids = Vec::from_iter(first_page.tracing_id);
