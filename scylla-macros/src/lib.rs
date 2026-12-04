@@ -237,7 +237,7 @@ pub fn serialize_value_derive(tokens_input: TokenStream) -> TokenStream {
 /// macro itself, so in those cases the user must provide an alternative path
 /// to either the `scylla` or `scylla-cql` crate.
 ///
-/// `#[scylla(skip_name_checks)]
+/// `#[scylla(skip_name_checks)]`
 ///
 /// _Specific only to the `enforce_order` flavor._
 ///
@@ -369,7 +369,7 @@ mod deserialize;
 ///   slightly more performant as it doesn't need to perform lookups by name.
 ///   The generated code will still check that the column and field names match.
 ///
-/// #[(scylla(skip_name_checks))]
+/// `#[scylla(skip_name_checks)]`
 ///
 /// This attribute only works when used with `flavor = "enforce_order"`.
 ///
@@ -482,7 +482,7 @@ pub fn deserialize_row_derive(tokens_input: TokenStream) -> TokenStream {
 ///   slightly more performant as it doesn't need to perform lookups by name.
 ///   The UDT field names will still be checked during the type check phase.
 ///
-/// #[(scylla(skip_name_checks))]
+/// `#[scylla(skip_name_checks)]`
 ///
 /// This attribute only works when used with `flavor = "enforce_order"`.
 ///
@@ -492,7 +492,7 @@ pub fn deserialize_row_derive(tokens_input: TokenStream) -> TokenStream {
 /// struct field and so on. It will still verify that the UDT field types
 /// and struct field types match.
 ///
-/// #[(scylla(forbid_excess_udt_fields))]
+/// `#[scylla(forbid_excess_udt_fields)]`
 ///
 /// By default, the generated deserialization code ignores excess UDT fields.
 /// I.e., `enforce_order` flavour ignores excess UDT fields in the suffix
