@@ -1337,10 +1337,16 @@ impl MetadataWorker {
     }
 }
 
-/// `start + interval`, saturating to "now" on overflow (as good as any instant
-/// that far in the future).
+/// `start + interval`, with `interval` capped at about 30 years, so that a huge
+/// interval means "never" rather than overflowing `Instant` (which would otherwise
+/// have to saturate to "now" and make the worker busy-loop).
 fn deadline_after(start: Instant, interval: Duration) -> Instant {
-    start.checked_add(interval).unwrap_or_else(Instant::now)
+    // Same cap as Tokio's `safe_delay` (`tokio::time`), whose `sleep` computes
+    // `Instant::now() + safe_delay(duration)` just like this. 30 years is well
+    // below where `now + interval` was seen to overflow (100 years on FreeBSD,
+    // 1000 on macOS, per Tokio), so the addition cannot panic.
+    const MAX_INTERVAL: Duration = Duration::from_secs(86400 * 365 * 30);
+    start + interval.min(MAX_INTERVAL)
 }
 
 #[cfg(test)]
@@ -1354,7 +1360,7 @@ mod tests {
 
     use super::{
         ClientRoutesFetchRequest, FetchOutcome, FetchPlan, LastKeyspaceChange, PendingFetches,
-        SchemaFetchRequest, TopologyUpdateGuard,
+        SchemaFetchRequest, TopologyUpdateGuard, deadline_after,
     };
 
     fn poll_once(pending_fetches: &mut PendingFetches<'_>) -> Poll<FetchOutcome> {
@@ -1590,5 +1596,15 @@ mod tests {
         plan.note_client_routes(client_routes_request());
         plan.note_schema("ks".to_owned(), LastKeyspaceChange::Altered);
         assert!(matches!(plan, FetchPlan::Full));
+    }
+
+    // Regression test for #2136: an overflowing interval used to yield a deadline
+    // that is already due, which made the worker refresh in a busy loop.
+    #[test]
+    fn deadline_after_overflow_is_far_in_the_future() {
+        let day = std::time::Duration::from_secs(24 * 60 * 60);
+        let start = tokio::time::Instant::now();
+        let deadline = deadline_after(start, std::time::Duration::MAX);
+        assert!(deadline > start + day);
     }
 }
