@@ -1184,7 +1184,15 @@ fn naive_time_04_serialization() {
     assert_matches!(
         get_ser_err(&err).kind,
         BuiltinSerializationErrorKind::ValueOverflow
-    )
+    );
+
+    // Leap second outside the last minute of the day must also fail.
+    let leap_second = NaiveTime::from_hms_nano_opt(12, 34, 59, 1_500_000_000).unwrap();
+    let err = do_serialize_err(leap_second, &ColumnType::Native(NativeType::Time));
+    assert_matches!(
+        get_ser_err(&err).kind,
+        BuiltinSerializationErrorKind::ValueOverflow
+    );
 }
 
 #[cfg(feature = "time-03")]
