@@ -102,7 +102,10 @@ impl<'result> CustomTypeParser<'result> {
             "BooleanType" => NativeType::Boolean,
             "BytesType" => NativeType::Blob,
             "CounterColumnType" => NativeType::Counter,
-            "DateType" => NativeType::Date,
+            // Deprecated legacy timestamp type (8-byte millis). Not CQL `date`,
+            // which is `SimpleDateType`. Servers report it as plain `timestamp`
+            // at top level, so it can only appear nested in a custom type.
+            "DateType" => NativeType::Timestamp,
             "DecimalType" => NativeType::Decimal,
             "DoubleType" => NativeType::Double,
             "DurationType" => NativeType::Duration,
@@ -572,6 +575,32 @@ mod tests {
                         typ: CollectionType::Set(Box::new(ColumnType::Native(NativeType::Int))),
                     },
                 ]),
+            ),
+        ];
+
+        for (input, expected) in tests {
+            assert_eq!(CustomTypeParser::parse(input), Ok(expected));
+        }
+    }
+
+    #[test]
+    fn test_date_type_and_simple_date_type() {
+        // Legacy `DateType` is a timestamp; CQL date is `SimpleDateType`.
+        let tests = vec![
+            (
+                "org.apache.cassandra.db.marshal.DateType",
+                ColumnType::Native(NativeType::Timestamp),
+            ),
+            (
+                "org.apache.cassandra.db.marshal.VectorType(org.apache.cassandra.db.marshal.DateType, 2)",
+                ColumnType::Vector {
+                    typ: Box::new(ColumnType::Native(NativeType::Timestamp)),
+                    dimensions: 2,
+                },
+            ),
+            (
+                "org.apache.cassandra.db.marshal.SimpleDateType",
+                ColumnType::Native(NativeType::Date),
             ),
         ];
 
