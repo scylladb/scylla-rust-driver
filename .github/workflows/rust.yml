@@ -132,7 +132,7 @@ jobs:
 
       # cargo-deny checks (licenses, advisories, bans, sources) based on deny.toml
       - name: cargo-deny check
-        uses: EmbarkStudios/cargo-deny-action@81891abc19297b21343b15ef67dc61e4aea74fda # v2.1.4
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
 
   scylla_tests:
     runs-on: ubuntu-latest
