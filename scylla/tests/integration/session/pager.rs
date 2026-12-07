@@ -6,6 +6,7 @@ use std::{
     time::Duration,
 };
 use tokio::sync::mpsc;
+use tokio_util::task::task_tracker::{TaskTracker, TaskTrackerToken};
 
 use futures::{StreamExt as _, TryStreamExt as _};
 use scylla::statement::Consistency;
@@ -14,7 +15,7 @@ use scylla::{
     cluster::{ClusterState, NodeRef},
     policies::{
         load_balancing::{FallbackPlan, LoadBalancingPolicy, RoutingInfo},
-        retry::{RequestInfo, RetryDecision, RetryPolicy, RetrySession},
+        retry::{DefaultRetryPolicy, RequestInfo, RetryDecision, RetryPolicy, RetrySession},
     },
     routing::Shard,
     statement::Statement,
@@ -1361,6 +1362,117 @@ async fn test_pager_coordinator_switches_on_error() {
             );
 
             running_proxy.turn_off_rules();
+            running_proxy
+        },
+    )
+    .await;
+
+    match res {
+        Ok(()) => (),
+        Err(ProxyError::Worker(WorkerError::DriverDisconnected(_))) => (),
+        Err(err) => panic!("{}", err),
+    }
+}
+
+/// Retry policy that delegates to the default one. Used to detect when
+/// every holder of the policy and of its sessions is gone: both hold a
+/// [`TaskTrackerToken`], which the tracker counts until it is dropped.
+#[derive(Debug)]
+struct TrackedRetryPolicy(TaskTrackerToken);
+
+impl RetryPolicy for TrackedRetryPolicy {
+    fn new_session(&self) -> Box<dyn RetrySession> {
+        Box::new(TrackedRetrySession {
+            inner: DefaultRetryPolicy::new().new_session(),
+            _token: self.0.clone(),
+        })
+    }
+}
+
+struct TrackedRetrySession {
+    inner: Box<dyn RetrySession>,
+    _token: TaskTrackerToken,
+}
+
+impl RetrySession for TrackedRetrySession {
+    fn decide_should_retry(&mut self, request_info: RequestInfo) -> RetryDecision {
+        self.inner.decide_should_retry(request_info)
+    }
+
+    fn reset(&mut self) {
+        self.inner.reset()
+    }
+}
+
+/// Dropping a pager while the background worker waits for a page response
+/// must stop the worker, so it does not keep the request resources alive.
+///
+/// The worker owns clones of the statement's `Arc`s (e.g. the retry policy),
+/// so the test waits until the policy and its sessions are dropped.
+/// There is no request timeout, so the withheld response never times out.
+#[tokio::test]
+async fn test_pager_drop_cancels_in_flight_page_fetch() {
+    setup_tracing();
+
+    let res = test_with_3_node_cluster(
+        scylla_proxy::ShardAwareness::QueryNode,
+        async move |proxy_uris, translation_map, mut running_proxy| {
+            let session: Session = SessionBuilder::new()
+                .known_node(proxy_uris[0].as_str())
+                .address_translator(Arc::new(translation_map))
+                .build()
+                .await
+                .unwrap();
+
+            let (withheld_tx, mut withheld_rx) = mpsc::unbounded_channel();
+            running_proxy.running_nodes.iter_mut().for_each(|node| {
+                node.change_request_rules(Some(vec![
+                    // Pass the first page request, and withhold the response
+                    // to all later ones.
+                    RequestRule(
+                        Condition::RequestOpcode(RequestOpcode::Execute)
+                            .and(Condition::not(Condition::ConnectionRegisteredAnyEvent))
+                            .and(Condition::TrueForLimitedTimes(1)),
+                        RequestReaction::noop(),
+                    ),
+                    RequestRule(
+                        Condition::RequestOpcode(RequestOpcode::Execute)
+                            .and(Condition::not(Condition::ConnectionRegisteredAnyEvent)),
+                        RequestReaction::drop_frame()
+                            .with_feedback_when_performed(withheld_tx.clone()),
+                    ),
+                ]));
+            });
+
+            let tracker = TaskTracker::new();
+            let policy = Arc::new(TrackedRetryPolicy(tracker.token()));
+            let profile = ExecutionProfile::builder()
+                .request_timeout(None)
+                .retry_policy(policy)
+                .build()
+                .into_handle();
+
+            let mut prepared = session
+                .prepare("SELECT keyspace_name FROM system_schema.tables LIMIT 5")
+                .await
+                .unwrap();
+            prepared.set_page_size(1);
+            prepared.set_execution_profile_handle(Some(profile));
+
+            // `prepared` and the profile are moved into the call, so only
+            // the worker can keep the policy alive after the pager is dropped.
+            let pager = session.execute_iter(prepared, ()).await.unwrap();
+
+            // The worker requested the second page; its response is withheld.
+            withheld_rx.recv().await.unwrap();
+            drop(pager);
+
+            // Dropping the pager cancels the worker, which releases the policy.
+            tracker.close();
+            tokio::time::timeout(Duration::from_secs(10), tracker.wait())
+                .await
+                .expect("worker still holds the policy after the pager was dropped");
+
             running_proxy
         },
     )
