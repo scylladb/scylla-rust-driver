@@ -105,7 +105,7 @@ async fn metadata_fetch_completes_despite_event_flood() {
             // elapses, which leaves the flood below plenty of time to land
             // while the fetch is in flight.
             let session = Arc::new(session);
-            let refresh = tokio::spawn({
+            let refresh = crate::utils::spawn({
                 let session = Arc::clone(&session);
                 async move { session.refresh_metadata().await }
             });
@@ -167,7 +167,7 @@ async fn session_build_completes_despite_event_flood() {
                 )]);
             }
 
-            let build = tokio::spawn({
+            let build = crate::utils::spawn({
                 let uri = proxy_uris[0].clone();
                 let translation_map = translation_map.clone();
                 async move {
@@ -270,7 +270,7 @@ async fn cc_reestablishment_completes_despite_event_flood() {
             // re-establishing), so its completion proves the re-established
             // fetch went through.
             let session = Arc::new(session);
-            let refresh = tokio::spawn({
+            let refresh = crate::utils::spawn({
                 let session = Arc::clone(&session);
                 async move { session.refresh_metadata().await }
             });

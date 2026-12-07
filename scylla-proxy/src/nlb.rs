@@ -141,7 +141,7 @@ impl NlbFrontend {
 
         let shared_for_handle = shared.clone();
 
-        let handle = tokio::task::spawn(async move {
+        let handle = crate::spawn(async move {
             loop {
                 match listener.accept().await {
                     Ok((stream, peer_addr)) => {
@@ -342,13 +342,13 @@ mod tests {
 
         // Echo server that prefixes responses with a tag byte.
         fn spawn_echo(listener: TcpListener, tag: u8) {
-            tokio::spawn(async move {
+            crate::spawn(async move {
                 loop {
                     let Ok((mut stream, _)) = listener.accept().await else {
                         break;
                     };
                     let tag = tag;
-                    tokio::spawn(async move {
+                    crate::spawn(async move {
                         let mut buf = [0u8; 64];
                         loop {
                             let n = match stream.read(&mut buf).await {

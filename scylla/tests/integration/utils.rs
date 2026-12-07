@@ -62,6 +62,19 @@ pub(crate) fn setup_tracing() {
         .try_init();
 }
 
+/// Spawns a tokio task. The tests call this function, not `tokio::spawn`.
+pub(crate) fn spawn<F>(future: F) -> tokio::task::JoinHandle<F::Output>
+where
+    F: Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Tests spawn tasks that belong to no session"
+    )]
+    tokio::task::spawn(future)
+}
+
 /// A `tracing` writer that accumulates the emitted log text in memory, so that a test can assert
 /// on log-only driver behaviour.
 #[derive(Clone, Default)]

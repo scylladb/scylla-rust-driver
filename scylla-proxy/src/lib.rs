@@ -23,6 +23,19 @@ pub use proxy::{
 
 pub use proxy::get_exclusive_local_address;
 
+/// Spawns a tokio task. The proxy calls this function, not `tokio::spawn`.
+pub(crate) fn spawn<F>(future: F) -> tokio::task::JoinHandle<F::Output>
+where
+    F: Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "The proxy is a test tool, and it has no session. The clippy.toml rule against tokio::spawn is for the driver."
+    )]
+    tokio::task::spawn(future)
+}
+
 #[cfg(test)]
 pub(crate) fn setup_tracing() {
     use tracing_subscriber::Layer;

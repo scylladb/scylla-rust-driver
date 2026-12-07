@@ -747,7 +747,7 @@ impl Doorkeeper {
             duplex_receiver,
             _duplex_submitter: duplex_submitter.clone(),
         };
-        tokio::task::spawn(doorkeeper.run());
+        crate::spawn(doorkeeper.run());
         Ok(duplex_submitter)
     }
 
@@ -860,7 +860,7 @@ impl Doorkeeper {
             let worker = new_worker();
             let conn_close_sub = connection_close_tx.subscribe();
             let term_sub = self.terminate_signaler.subscribe();
-            tokio::task::spawn(async move {
+            crate::spawn(async move {
                 worker
                     .sender_to_driver(
                         driver_write,
@@ -881,7 +881,7 @@ impl Doorkeeper {
             let tx_driver_clone = tx_driver.clone();
             let tx_cluster_clone = tx_cluster.clone();
             let cc_sender = Arc::clone(&self.cc_event_sender);
-            tokio::task::spawn(async move {
+            crate::spawn(async move {
                 worker
                     .request_processor(
                         rx_request,
@@ -907,7 +907,7 @@ impl Doorkeeper {
                 let worker = new_worker();
                 let conn_close_sub = connection_close_tx.subscribe();
                 let term_sub = self.terminate_signaler.subscribe();
-                tokio::task::spawn(async move {
+                crate::spawn(async move {
                     worker
                         .sender_to_cluster(
                             cluster_write,
@@ -925,7 +925,7 @@ impl Doorkeeper {
                 let conn_close = connection_close_tx.clone();
                 let event_flag = Arc::clone(&event_register_flag);
                 let prepared_statements = prepared_statements.clone();
-                tokio::task::spawn(async move {
+                crate::spawn(async move {
                     worker
                         .response_processor(
                             rx_response,
@@ -943,7 +943,7 @@ impl Doorkeeper {
             {
                 let worker = new_worker();
                 let conn_close = connection_close_tx.clone();
-                tokio::task::spawn(async move {
+                crate::spawn(async move {
                     worker
                         .receiver_from_cluster(
                             cluster_read,
@@ -958,7 +958,7 @@ impl Doorkeeper {
         {
             let worker = new_worker();
             let conn_close = connection_close_tx.clone();
-            tokio::task::spawn(async move {
+            crate::spawn(async move {
                 worker
                     .receiver_from_driver(
                         driver_read,
@@ -1672,7 +1672,7 @@ impl ProxyWorker {
                                     }
                                 };
 
-                                tokio::task::spawn(async {
+                                crate::spawn(async {
                                     futures::join!(pass_action, forge_action, drop_action);
                                 });
 
@@ -1800,7 +1800,7 @@ impl ProxyWorker {
                                     }
                                 };
 
-                                tokio::task::spawn(async {
+                                crate::spawn(async {
                                     futures::join!(pass_action, forge_action, drop_action);
                                 });
 
