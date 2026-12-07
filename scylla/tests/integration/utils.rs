@@ -1074,6 +1074,14 @@ pub(crate) fn inject_topology_change_new_node(running_proxy: &RunningProxy, addr
     );
 }
 
+/// Injects a forged `TOPOLOGY_CHANGE MOVED_NODE` event for `addr`.
+pub(crate) fn inject_topology_change_moved_node(running_proxy: &RunningProxy, addr: SocketAddr) {
+    inject_event_to_ccs(
+        running_proxy,
+        cluster_change_event_body("TOPOLOGY_CHANGE", "MOVED_NODE", addr),
+    );
+}
+
 /// Injects a forged `SCHEMA_CHANGE DROPPED KEYSPACE` event for `ks`.
 pub(crate) fn inject_keyspace_drop_event(running_proxy: &RunningProxy, ks: &str) {
     inject_event_to_ccs(running_proxy, keyspace_drop_event_body(ks));
