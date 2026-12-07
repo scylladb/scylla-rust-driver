@@ -109,13 +109,14 @@ impl StreamSlots {
                 used = block.fetch_or(bit, atomic::Ordering::Acquire);
                 if used & bit == 0 {
                     let id = (block_index * BLOCK_BITS) as i16 + bit.trailing_zeros() as i16;
-                    let mut state = self.slot(id).lock().unwrap();
-                    debug_assert!(
-                        matches!(*state, SlotState::Free),
-                        "stream id {id} allocated while its slot is in use"
-                    );
-                    *state = SlotState::Waiting(None);
-                    drop(state);
+                    {
+                        let mut state = self.slot(id).lock().unwrap();
+                        debug_assert!(
+                            matches!(*state, SlotState::Free),
+                            "stream id {id} allocated while its slot is in use"
+                        );
+                        *state = SlotState::Waiting(None);
+                    }
                     return Some(AllocatedStream { streams: self, id });
                 }
             }
