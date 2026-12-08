@@ -1214,6 +1214,46 @@ mod derive_macros_integration {
 
                 assert_eq!(reference, udt);
             }
+
+            #[test]
+            fn test_udt_with_raw_ident() {
+                #[derive(SerializeValue, Debug)]
+                #[scylla(crate = crate)]
+                struct UdtWithRawIdent {
+                    r#type: i32,
+                }
+
+                #[derive(SerializeValue, Debug)]
+                #[scylla(crate = crate, flavor = "enforce_order")]
+                struct UdtWithRawIdentEnforceOrder {
+                    r#type: i32,
+                }
+
+                let typ = ColumnType::UserDefinedType {
+                    frozen: false,
+                    definition: Arc::new(UserDefinedType {
+                        name: "typ".into(),
+                        keyspace: "ks".into(),
+                        field_types: vec![("type".into(), ColumnType::Native(NativeType::Int))],
+                    }),
+                };
+
+                let mut reference = Vec::new();
+                // Total length of the struct
+                reference.extend_from_slice(&8i32.to_be_bytes());
+                // Field 'type'
+                reference.extend_from_slice(&4i32.to_be_bytes());
+                reference.extend_from_slice(&42i32.to_be_bytes());
+
+                assert_eq!(
+                    reference,
+                    do_serialize(UdtWithRawIdent { r#type: 42 }, &typ)
+                );
+                assert_eq!(
+                    reference,
+                    do_serialize(UdtWithRawIdentEnforceOrder { r#type: 42 }, &typ)
+                );
+            }
         }
 
         mod deserialize {
@@ -1721,6 +1761,33 @@ mod derive_macros_integration {
                         }
                     );
                 }
+            }
+
+            #[test]
+            fn test_udt_with_raw_ident() {
+                #[derive(scylla_macros::DeserializeValue, PartialEq, Eq, Debug)]
+                #[scylla(crate = crate)]
+                struct Udt {
+                    r#type: i32,
+                }
+
+                #[derive(scylla_macros::DeserializeValue, PartialEq, Eq, Debug)]
+                #[scylla(crate = crate, flavor = "enforce_order")]
+                struct UdtEnforceOrder {
+                    r#type: i32,
+                }
+
+                let udt_bytes = UdtSerializer::new().field(&42_i32.to_be_bytes()).finalize();
+                let typ = udt_def_with_fields([("type", ColumnType::Native(NativeType::Int))]);
+
+                assert_eq!(
+                    deserialize::<Udt>(&typ, &udt_bytes).unwrap(),
+                    Udt { r#type: 42 }
+                );
+                assert_eq!(
+                    deserialize::<UdtEnforceOrder>(&typ, &udt_bytes).unwrap(),
+                    UdtEnforceOrder { r#type: 42 }
+                );
             }
 
             #[test]
@@ -2714,6 +2781,33 @@ mod derive_macros_integration {
                 assert_eq!(reference, row);
             }
 
+            #[test]
+            fn test_row_serialization_with_raw_idents() {
+                #[derive(SerializeRow, Debug)]
+                #[scylla(crate = crate)]
+                struct RowWithRawIdent {
+                    r#type: i32,
+                }
+
+                #[derive(SerializeRow, Debug)]
+                #[scylla(crate = crate, flavor = "enforce_order")]
+                struct RowWithRawIdentEnforceOrder {
+                    r#type: i32,
+                }
+
+                let spec = [spec("type", ColumnType::Native(NativeType::Int))];
+                let reference = do_serialize((42i32,), &spec);
+
+                assert_eq!(
+                    reference,
+                    do_serialize(RowWithRawIdent { r#type: 42 }, &spec)
+                );
+                assert_eq!(
+                    reference,
+                    do_serialize(RowWithRawIdentEnforceOrder { r#type: 42 }, &spec)
+                );
+            }
+
             #[derive(SerializeRow, Debug)]
             #[scylla(crate = crate)]
             struct TestRowWithSkippedFields {
@@ -3263,6 +3357,33 @@ mod derive_macros_integration {
                         }
                     );
                 }
+            }
+
+            #[test]
+            fn test_struct_deserialization_with_raw_ident() {
+                #[derive(scylla_macros::DeserializeRow, PartialEq, Eq, Debug)]
+                #[scylla(crate = crate)]
+                struct TestRow {
+                    r#type: i32,
+                }
+
+                #[derive(scylla_macros::DeserializeRow, PartialEq, Eq, Debug)]
+                #[scylla(crate = crate, flavor = "enforce_order")]
+                struct TestRowEnforceOrder {
+                    r#type: i32,
+                }
+
+                let row_bytes = serialize_cells([Some(&42_i32.to_be_bytes())]);
+                let specs = [spec("type", ColumnType::Native(NativeType::Int))];
+
+                assert_eq!(
+                    deserialize::<TestRow>(&specs, &row_bytes).unwrap(),
+                    TestRow { r#type: 42 }
+                );
+                assert_eq!(
+                    deserialize::<TestRowEnforceOrder>(&specs, &row_bytes).unwrap(),
+                    TestRowEnforceOrder { r#type: 42 }
+                );
             }
 
             #[test]
