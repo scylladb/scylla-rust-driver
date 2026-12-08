@@ -236,6 +236,7 @@ pub enum SchemaAgreementError {
     #[error("Failed to find a node with working connection pool: {0}")]
     ConnectionPoolError(#[from] ConnectionPoolError),
 
+    // TODO(2.0): This variant is unused, and should be removed.
     /// Failed to prepare the schema version query.
     #[error("Failed to prepare schema version query: {0}")]
     PrepareError(#[from] PrepareError),
@@ -283,6 +284,7 @@ pub enum TracingError {
     )]
     ExecutionError(#[from] ExecutionError),
 
+    // TODO(2.0): This variant is unused, and should be removed.
     /// Failed to prepare a tracing query.
     #[error("Failed to prepare tracing query: {0}")]
     PrepareError(#[from] PrepareError),
@@ -395,10 +397,12 @@ pub enum MetadataFetchErrorKind {
     #[error("The table has invalid column type: {0}")]
     InvalidColumnType(#[from] TypeCheckError),
 
+    // TODO(2.0): This variant is unused, and should be removed.
     /// Failed to prepare the statement for metadata fetch.
     #[error("Failed to prepare the statement: {0}")]
     PrepareError(#[from] RequestAttemptError),
 
+    // TODO(2.0): This variant is unused, and should be removed.
     /// Failed to serialize statement parameters.
     #[error("Failed to serialize statement parameters: {0}")]
     SerializationError(#[from] SerializationError),
@@ -702,10 +706,12 @@ pub enum TranslationError {
         reason: AddrParseError,
     },
 
+    // TODO(2.0): This variant is unused, and should be removed.
     /// An I/O error occurred during address translation.
     #[error("An I/O error occurred during address translation: {0}")]
     IoError(Arc<std::io::Error>),
 
+    // TODO(2.0): This variant is unused, and should be removed.
     /// DNS lookup failed during address translation.
     #[error("DNS lookup failed: {0}")]
     DnsLookupFailed(DnsLookupError),

@@ -436,6 +436,7 @@ pub enum IntoRowsResultError {
 
     // transparent because the underlying error provides enough context.
     /// Failed to lazily deserialize result metadata.
+    // TODO(2.0): This variant is unused, and should be removed.
     #[error(transparent)]
     ResultMetadataLazyDeserializationError(#[from] ResultMetadataAndRowsCountParseError),
 }

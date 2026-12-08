@@ -1675,6 +1675,7 @@ pub enum NextPageError {
     #[error(transparent)]
     RequestFailure(#[from] RequestError),
 
+    // TODO(2.0): This variant is unused, and should be removed.
     /// Failed to deserialize result metadata associated with next page response.
     #[error("Failed to deserialize result metadata associated with next page response: {0}")]
     ResultMetadataParseError(#[from] ResultMetadataAndRowsCountParseError),
