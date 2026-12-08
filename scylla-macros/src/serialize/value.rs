@@ -1,10 +1,12 @@
 use std::collections::HashMap;
 
 use darling::FromAttributes;
+use darling::util::Flag;
 use proc_macro::TokenStream;
 use syn::parse_quote;
 
 use crate::Flavor;
+use crate::transparent::{TransparentField, TransparentStructAttrs};
 
 #[derive(FromAttributes)]
 #[darling(attributes(scylla))]
@@ -12,8 +14,7 @@ struct Attributes {
     #[darling(rename = "crate")]
     crate_path: Option<syn::Path>,
 
-    #[darling(default)]
-    flavor: Flavor,
+    flavor: Option<Flavor>,
 
     // If true, then the type checking code won't verify the UDT field names.
     // UDT fields will be matched to struct fields based solely on the order.
@@ -30,9 +31,31 @@ struct Attributes {
     // the DB will interpret them as NULLs anyway.
     #[darling(default)]
     forbid_excess_udt_fields: bool,
+
+    // If set, the struct must have exactly one field, which is serialized
+    // in place of the struct.
+    transparent: Flag,
+}
+
+impl TransparentStructAttrs for Attributes {
+    fn transparent(&self) -> Flag {
+        self.transparent
+    }
+
+    fn incompatible_attrs(&self) -> impl IntoIterator<Item = (&'static str, bool)> {
+        [
+            ("flavor", self.flavor.is_some()),
+            ("skip_name_checks", self.skip_name_checks),
+            ("forbid_excess_udt_fields", self.forbid_excess_udt_fields),
+        ]
+    }
 }
 
 impl Attributes {
+    fn flavor(&self) -> Flavor {
+        self.flavor.unwrap_or_default()
+    }
+
     fn crate_path(&self) -> syn::Path {
         self.crate_path
             .as_ref()
@@ -95,13 +118,17 @@ pub(crate) fn derive_serialize_value(
     tokens_input: TokenStream,
 ) -> Result<syn::ItemImpl, syn::Error> {
     let input: syn::DeriveInput = syn::parse(tokens_input)?;
-    let struct_name = input.ident.clone();
-    let named_fields = crate::parser::parse_named_fields(&input, "SerializeValue")?;
-    let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
     let attributes = Attributes::from_attributes(&input.attrs)?;
 
-    let crate_path = attributes.crate_path();
-    let implemented_trait: syn::Path = parse_quote!(#crate_path::SerializeValue);
+    if let Some(field) = TransparentField::new(&input, &attributes)? {
+        let generator = TransparentGenerator {
+            attributes: &attributes,
+            field: &field,
+        };
+        return Ok(generate_impl(&input, &attributes, [field.ty()], &generator));
+    }
+
+    let named_fields = crate::parser::parse_named_fields(&input, "SerializeValue")?;
 
     let fields = named_fields
         .named
@@ -120,20 +147,48 @@ pub(crate) fn derive_serialize_value(
     let ctx = Context { attributes, fields };
     ctx.validate(&input.ident)?;
 
-    let generator: Box<dyn Generator> = match ctx.attributes.flavor {
+    let generator: Box<dyn Generator> = match ctx.attributes.flavor() {
         Flavor::MatchByName => Box::new(FieldSortingGenerator { ctx: &ctx }),
         Flavor::EnforceOrder => Box::new(FieldOrderedGenerator { ctx: &ctx }),
     };
 
+    Ok(generate_impl(
+        &input,
+        &ctx.attributes,
+        ctx.fields.iter().map(|f| &f.typ),
+        generator.as_ref(),
+    ))
+}
+
+/// Generates the impl, which requires `field_types` to implement `SerializeValue`.
+fn generate_impl<'a>(
+    input: &'a syn::DeriveInput,
+    attributes: &Attributes,
+    field_types: impl IntoIterator<Item = &'a syn::Type>,
+    generator: &dyn Generator,
+) -> syn::ItemImpl {
+    let crate_path = attributes.crate_path();
+    let implemented_trait: syn::Path = parse_quote!(#crate_path::SerializeValue);
+    let struct_name = &input.ident;
     let serialize_item = generator.generate_serialize();
 
-    let res = parse_quote! {
+    let mut generics = input.generics.clone();
+    generics
+        .make_where_clause()
+        .predicates
+        .extend(crate::generics::field_bounds(
+            &input.generics,
+            field_types,
+            implemented_trait.clone(),
+        ));
+    let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
+
+    parse_quote! {
         #[automatically_derived]
         impl #impl_generics #implemented_trait for #struct_name #ty_generics #where_clause {
             #serialize_item
         }
-    };
-    Ok(res)
+    }
 }
 
 impl Context {
@@ -142,7 +197,7 @@ impl Context {
 
         if self.attributes.skip_name_checks {
             // Skipping name checks is only available in enforce_order mode
-            if self.attributes.flavor != Flavor::EnforceOrder {
+            if self.attributes.flavor() != Flavor::EnforceOrder {
                 let err = darling::Error::custom(
                     "the `skip_name_checks` attribute is only allowed with the `enforce_order` flavor",
                 )
@@ -425,11 +480,11 @@ impl Generator for FieldSortingGenerator<'_> {
         });
 
         parse_quote! {
-            fn serialize<'b>(
+            fn serialize<'_scylla_ser_value_writer_buffer>(
                 &self,
                 typ: &#crate_path::ColumnType,
-                writer: #crate_path::CellWriter<'b>,
-            ) -> ::std::result::Result<#crate_path::WrittenCellProof<'b>, #crate_path::SerializationError> {
+                writer: #crate_path::CellWriter<'_scylla_ser_value_writer_buffer>,
+            ) -> ::std::result::Result<#crate_path::WrittenCellProof<'_scylla_ser_value_writer_buffer>, #crate_path::SerializationError> {
                 #(#statements)*
                 let proof = #crate_path::CellValueBuilder::finish(builder)
                     .map_err(|_| #crate_path::SerializationError::new(
@@ -545,11 +600,11 @@ impl Generator for FieldOrderedGenerator<'_> {
         }
 
         parse_quote! {
-            fn serialize<'b>(
+            fn serialize<'_scylla_ser_value_writer_buffer>(
                 &self,
                 typ: &#crate_path::ColumnType,
-                writer: #crate_path::CellWriter<'b>,
-            ) -> ::std::result::Result<#crate_path::WrittenCellProof<'b>, #crate_path::SerializationError> {
+                writer: #crate_path::CellWriter<'_scylla_ser_value_writer_buffer>,
+            ) -> ::std::result::Result<#crate_path::WrittenCellProof<'_scylla_ser_value_writer_buffer>, #crate_path::SerializationError> {
                 #(#statements)*
                 let proof = #crate_path::CellValueBuilder::finish(builder)
                     .map_err(|_| #crate_path::SerializationError::new(
@@ -560,6 +615,32 @@ impl Generator for FieldOrderedGenerator<'_> {
                         }
                     ) as #crate_path::SerializationError)?;
                 ::std::result::Result::Ok(proof)
+            }
+        }
+    }
+}
+
+// Generates an implementation of the trait which serializes the only field
+// of a transparent struct.
+struct TransparentGenerator<'a> {
+    attributes: &'a Attributes,
+    field: &'a TransparentField,
+}
+
+impl Generator for TransparentGenerator<'_> {
+    fn generate_serialize(&self) -> syn::TraitItemFn {
+        let crate_path = self.attributes.crate_path();
+        let member = self.field.member();
+        let field_type = self.field.ty();
+
+        parse_quote! {
+            fn serialize<'_scylla_ser_value_writer_buffer>(
+                &self,
+                typ: &#crate_path::ColumnType,
+                writer: #crate_path::CellWriter<'_scylla_ser_value_writer_buffer>,
+            ) -> ::std::result::Result<#crate_path::WrittenCellProof<'_scylla_ser_value_writer_buffer>, #crate_path::SerializationError> {
+                <#field_type as #crate_path::SerializeValue>::serialize(&self.#member, typ, writer)
+                    .map_err(#crate_path::value_ser_error_replace_rust_name::<Self>)
             }
         }
     }

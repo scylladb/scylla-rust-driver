@@ -2,6 +2,8 @@ use darling::{FromAttributes, FromField};
 use proc_macro2::Span;
 use syn::parse_quote;
 
+use crate::transparent::{TransparentField, TransparentStructAttrs};
+
 pub(crate) mod row;
 pub(crate) mod value;
 
@@ -23,6 +25,10 @@ trait DeserializeCommonStructAttrs {
 /// Provides access to attributes that are common to DeserializeValue
 /// and DeserializeRow traits.
 trait DeserializeCommonFieldAttrs {
+    /// Does this field need to implement relevant deserialization trait?
+    /// Generally only false for skipped fields.
+    fn needs_deserialization_impl(&self) -> bool;
+
     /// Does the type of this field need Default to be implemented?
     fn needs_default(&self) -> bool;
 
@@ -39,6 +45,8 @@ struct StructDescForDeserialize<Attrs, Field> {
     name: syn::Ident,
     attrs: Attrs,
     fields: Vec<Field>,
+    // Set for a transparent struct, whose `fields` are empty.
+    transparent: Option<TransparentField>,
     constraint_trait: syn::Path,
     constraint_lifetimes: (syn::Lifetime, syn::Lifetime),
 
@@ -47,7 +55,7 @@ struct StructDescForDeserialize<Attrs, Field> {
 
 impl<Attrs, Field> StructDescForDeserialize<Attrs, Field>
 where
-    Attrs: FromAttributes + DeserializeCommonStructAttrs,
+    Attrs: FromAttributes + DeserializeCommonStructAttrs + TransparentStructAttrs,
     Field: FromField + DeserializeCommonFieldAttrs,
 {
     fn new(
@@ -57,17 +65,25 @@ where
     ) -> Result<Self, syn::Error> {
         let attrs = Attrs::from_attributes(&input.attrs)?;
 
-        // TODO: support structs with unnamed fields.
-        // A few things to consider:
-        // - such support would necessarily require `enforce_order` and `skip_name_checks` attributes to be passed,
-        // - either:
-        //      - the inner code would have to represent unnamed fields differently and handle the errors differently,
-        //      - or we could use `.0, .1` or `0`, `1` as names for consecutive fields, making representation and error handling uniform.
-        let fields = crate::parser::parse_named_fields(input, trait_name)?
-            .named
-            .iter()
-            .map(Field::from_field)
-            .collect::<Result<_, _>>()?;
+        let macro_internal = attrs.macro_internal_path();
+        let constraint_trait = parse_quote!(#macro_internal::#constraint_trait);
+
+        let transparent = TransparentField::new(input, &attrs)?;
+        let fields = match &transparent {
+            // The field's bound is added by `generate_impl`.
+            Some(_) => Vec::new(),
+            // TODO: support structs with unnamed fields.
+            // A few things to consider:
+            // - such support would necessarily require `enforce_order` and `skip_name_checks` attributes to be passed,
+            // - either:
+            //      - the inner code would have to represent unnamed fields differently and handle the errors differently,
+            //      - or we could use `.0, .1` or `0`, `1` as names for consecutive fields, making representation and error handling uniform.
+            None => crate::parser::parse_named_fields(input, trait_name)?
+                .named
+                .iter()
+                .map(Field::from_field)
+                .collect::<Result<_, _>>()?,
+        };
 
         let constraint_lifetimes = generate_pair_of_unique_lifetimes_for_impl(&input.generics);
 
@@ -75,6 +91,7 @@ where
             name: input.ident.clone(),
             attrs,
             fields,
+            transparent,
             constraint_trait,
             constraint_lifetimes,
             generics: input.generics.clone(),
@@ -99,23 +116,47 @@ where
         items: impl IntoIterator<Item = syn::ImplItem>,
     ) -> syn::ItemImpl {
         let (frame_lifetime, metadata_lifetime) = self.constraint_lifetimes();
+        let mut generics = self.generics.clone();
+        generics.params.insert(0, parse_quote!(#frame_lifetime));
+        generics.params.insert(1, parse_quote!(#metadata_lifetime));
+        // `split_for_impl` drops parameter defaults, which impls must not have.
+        let (impl_generics, _, _) = generics.split_for_impl();
         let (_, ty_generics, _) = self.generics.split_for_impl();
-        let impl_generics = &self.generics.params;
 
         let macro_internal = self.attrs.macro_internal_path();
         let struct_name = &self.name;
-        let predicates = generate_lifetime_constraints_for_impl(
+        let trait_: syn::Path = parse_quote!(#macro_internal::#trait_);
+        // The field of a transparent struct is deserialized with the implemented
+        // trait. Its impl may require the trait's lifetimes to be the struct's
+        // ones, e.g. `ColumnIterator<'f, 'm>` only implements
+        // `DeserializeRow<'f, 'm>`, so in a generic struct the field is always
+        // bounded. `field_bounds` skips fields without type parameters, because
+        // their bounds can be ambiguous with each other, which can't happen with
+        // a single field. Without generic parameters, the bound is left out, so
+        // that a field type without the impl is reported at the derive, not at
+        // its first use.
+        let transparent_bound = self
+            .transparent
+            .as_ref()
+            .filter(|_| !self.generics.params.is_empty())
+            .map(|field| {
+                let field_type = field.ty();
+                parse_quote!(#field_type: #trait_<#frame_lifetime, #metadata_lifetime>)
+            });
+        let predicates = generate_constraints_for_impl(
             &self.generics,
+            &self.fields,
             self.constraint_trait.clone(),
             frame_lifetime,
+            metadata_lifetime,
         )
-        .chain(generate_default_constraints(&self.fields));
-        let trait_: syn::Path = parse_quote!(#macro_internal::#trait_);
+        .chain(generate_default_constraints(&self.generics, &self.fields))
+        .chain(transparent_bound);
         let items = items.into_iter();
 
         parse_quote! {
             #[automatically_derived]
-            impl<#frame_lifetime, #metadata_lifetime, #impl_generics>
+            impl #impl_generics
                 #trait_<#frame_lifetime, #metadata_lifetime> for #struct_name #ty_generics
             where #(#predicates),*
             {
@@ -126,47 +167,73 @@ where
 }
 
 /// Generates T: Default constraints for those fields that need it.
-fn generate_default_constraints<Field: DeserializeCommonFieldAttrs>(
-    fields: &[Field],
-) -> impl Iterator<Item = syn::WherePredicate> + use<'_, Field> {
-    fields.iter().filter(|f| f.needs_default()).map(|f| {
-        let t = f.deserialize_target();
-        parse_quote!(#t: ::std::default::Default)
-    })
+fn generate_default_constraints<'a, Field: DeserializeCommonFieldAttrs>(
+    generics: &'a syn::Generics,
+    fields: &'a [Field],
+) -> impl Iterator<Item = syn::WherePredicate> + use<'a, Field> {
+    crate::generics::field_bounds(
+        generics,
+        fields
+            .iter()
+            .filter(|f| f.needs_default())
+            .map(|f| f.deserialize_target()),
+        parse_quote!(::std::default::Default),
+    )
 }
 
-/// Helps introduce a lifetime to an `impl` definition that constrains
+/// Helps introduce constraints to an `impl` definition that constrains
 /// other lifetimes and types.
 ///
 /// The original use case is DeserializeValue and DeserializeRow. Both of those traits
-/// are parametrized with a lifetime. If T: DeserializeValue<'a> then this means
-/// that you can deserialize T as some CQL value from bytes that have
-/// lifetime 'a, similarly for DeserializeRow. In impls for those traits,
-/// an additional lifetime must be introduced and properly constrained.
-fn generate_lifetime_constraints_for_impl<'a>(
+/// are parametrized with two lifetimes. If T: DeserializeValue<'frame, 'metadata> then
+/// this means that you can deserialize T as some CQL value from a frame that has
+/// lifetime 'frame, using metadata that has lifetime 'metadata, similarly for
+/// DeserializeRow. In impls for those traits, two additional lifetimes must be
+/// introduced, and the frame lifetime must be properly constrained.
+///
+/// The other use case is generics: if struct has type parameter T, then without any
+/// additional constraints Rust won't be able to verify the impl.
+fn generate_constraints_for_impl<'a, Field: DeserializeCommonFieldAttrs>(
     generics: &'a syn::Generics,
+    fields: &'a [Field],
     trait_full_name: syn::Path,
-    constraint_lifetime: &'a syn::Lifetime,
-) -> impl Iterator<Item = syn::WherePredicate> + use<'a> {
+    frame_lifetime: &'a syn::Lifetime,
+    metadata_lifetime: &'a syn::Lifetime,
+) -> impl Iterator<Item = syn::WherePredicate> + use<'a, Field> {
     // Constrain the new lifetime with the existing lifetime parameters
-    //     'lifetime: 'a + 'b + 'c ...
+    //     'frame_lifetime: 'a + 'b + 'c ...
     let mut lifetimes = generics.lifetimes().map(|l| &l.lifetime).peekable();
     let lifetime_constraints = std::iter::from_fn(move || {
         let lifetimes = lifetimes.by_ref();
         lifetimes
             .peek()
             .is_some()
-            .then::<syn::WherePredicate, _>(|| parse_quote!(#constraint_lifetime: #(#lifetimes)+*))
+            .then::<syn::WherePredicate, _>(|| parse_quote!(#frame_lifetime: #(#lifetimes)+*))
     });
 
-    // For each type parameter T, constrain it like this:
-    //     T: DeserializeValue<'lifetime>,
-    let type_constraints = generics.type_params().map(move |t| {
-        let t_ident = &t.ident;
-        parse_quote!(#t_ident: #trait_full_name<#constraint_lifetime>)
-    });
+    // Constrain the fields that need it like this:
+    //     FieldType: DeserializeValue<'frame_lifetime, 'metadata_lifetime>,
+    let type_constraints = crate::generics::field_bounds(
+        generics,
+        fields
+            .iter()
+            .filter(|f| f.needs_deserialization_impl())
+            .map(|f| f.deserialize_target()),
+        parse_quote!(#trait_full_name<#frame_lifetime, #metadata_lifetime>),
+    );
 
-    lifetime_constraints.chain(type_constraints)
+    // The struct may already have some `where` constraints
+    // on its definition. We should copy them to the impl.
+    let original_constraints = generics
+        .where_clause
+        .clone()
+        .map(|clause| clause.predicates)
+        .unwrap_or_default()
+        .into_iter();
+
+    lifetime_constraints
+        .chain(type_constraints)
+        .chain(original_constraints)
 }
 
 /// Generates a pair of new lifetime parameters, with a different name to any of the

@@ -1,11 +1,13 @@
 use std::collections::HashMap;
 
+use darling::util::Flag;
 use darling::{FromAttributes, FromField};
 use proc_macro2::Span;
 use syn::ext::IdentExt;
 use syn::{ImplItem, parse_quote};
 
 use crate::Flavor;
+use crate::transparent::{TransparentField, TransparentStructAttrs};
 
 use super::{DeserializeCommonFieldAttrs, DeserializeCommonStructAttrs};
 
@@ -15,8 +17,7 @@ struct StructAttrs {
     #[darling(rename = "crate")]
     crate_path: Option<syn::Path>,
 
-    #[darling(default)]
-    flavor: Flavor,
+    flavor: Option<Flavor>,
 
     // If true, then the type checking code won't verify the column names.
     // Columns will be matched to struct fields based solely on the order.
@@ -24,6 +25,29 @@ struct StructAttrs {
     // This annotation only works if `enforce_order` is specified.
     #[darling(default)]
     skip_name_checks: bool,
+
+    // If set, the struct must have exactly one field, which is deserialized
+    // in place of the struct.
+    transparent: Flag,
+}
+
+impl TransparentStructAttrs for StructAttrs {
+    fn transparent(&self) -> Flag {
+        self.transparent
+    }
+
+    fn incompatible_attrs(&self) -> impl IntoIterator<Item = (&'static str, bool)> {
+        [
+            ("flavor", self.flavor.is_some()),
+            ("skip_name_checks", self.skip_name_checks),
+        ]
+    }
+}
+
+impl StructAttrs {
+    fn flavor(&self) -> Flavor {
+        self.flavor.unwrap_or_default()
+    }
 }
 
 impl DeserializeCommonStructAttrs for StructAttrs {
@@ -56,6 +80,10 @@ struct Field {
 }
 
 impl DeserializeCommonFieldAttrs for Field {
+    fn needs_deserialization_impl(&self) -> bool {
+        !self.skip
+    }
+
     fn needs_default(&self) -> bool {
         self.skip || self.default_when_null
     }
@@ -82,7 +110,10 @@ pub(crate) fn deserialize_row_derive(
     let constraining_trait = parse_quote! { DeserializeValue };
     let s = StructDesc::new(&input, &implemented_trait_name, constraining_trait)?;
 
-    validate_attrs(&s.attrs, &s.fields)?;
+    // `StructDesc::new` validates transparent structs.
+    if s.transparent.is_none() {
+        validate_attrs(&s.attrs, &s.fields)?;
+    }
 
     let items = [
         ImplItem::Fn(s.generate_type_check_method()),
@@ -97,7 +128,7 @@ fn validate_attrs(attrs: &StructAttrs, fields: &[Field]) -> Result<(), darling::
 
     if attrs.skip_name_checks {
         // Skipping name checks is only available in enforce_order mode
-        if attrs.flavor != Flavor::EnforceOrder {
+        if attrs.flavor() != Flavor::EnforceOrder {
             let error =
                 darling::Error::custom("attribute <skip_name_checks> requires <enforce_order>.");
             errors.push(error);
@@ -158,16 +189,55 @@ type StructDesc = super::StructDescForDeserialize<StructAttrs, Field>;
 
 impl StructDesc {
     fn generate_type_check_method(&self) -> syn::ImplItemFn {
-        match self.attrs.flavor {
-            Flavor::MatchByName => TypeCheckUnorderedGenerator(self).generate(),
-            Flavor::EnforceOrder => TypeCheckAssumeOrderGenerator(self).generate(),
+        match (&self.transparent, self.attrs.flavor()) {
+            (Some(field), _) => TransparentGenerator(self, field).generate_type_check(),
+            (None, Flavor::MatchByName) => TypeCheckUnorderedGenerator(self).generate(),
+            (None, Flavor::EnforceOrder) => TypeCheckAssumeOrderGenerator(self).generate(),
         }
     }
 
     fn generate_deserialize_method(&self) -> syn::ImplItemFn {
-        match self.attrs.flavor {
-            Flavor::MatchByName => DeserializeUnorderedGenerator(self).generate(),
-            Flavor::EnforceOrder => DeserializeAssumeOrderGenerator(self).generate(),
+        match (&self.transparent, self.attrs.flavor()) {
+            (Some(field), _) => TransparentGenerator(self, field).generate_deserialize(),
+            (None, Flavor::MatchByName) => DeserializeUnorderedGenerator(self).generate(),
+            (None, Flavor::EnforceOrder) => DeserializeAssumeOrderGenerator(self).generate(),
+        }
+    }
+}
+
+// Generates methods which delegate to the only field of a transparent struct.
+struct TransparentGenerator<'sd>(&'sd StructDesc, &'sd TransparentField);
+
+impl TransparentGenerator<'_> {
+    fn generate_type_check(&self) -> syn::ImplItemFn {
+        let macro_internal = self.0.struct_attrs().macro_internal_path();
+        let (frame_lifetime, metadata_lifetime) = self.0.constraint_lifetimes();
+        let field_type = self.1.ty();
+
+        parse_quote! {
+            fn type_check(
+                specs: &[#macro_internal::ColumnSpec],
+            ) -> ::std::result::Result<(), #macro_internal::TypeCheckError> {
+                <#field_type as #macro_internal::DeserializeRow<#frame_lifetime, #metadata_lifetime>>::type_check(specs)
+                    .map_err(#macro_internal::row_typck_error_replace_rust_name::<Self>)
+            }
+        }
+    }
+
+    fn generate_deserialize(&self) -> syn::ImplItemFn {
+        let macro_internal = self.0.struct_attrs().macro_internal_path();
+        let (frame_lifetime, metadata_lifetime) = self.0.constraint_lifetimes();
+        let field_type = self.1.ty();
+        let member = self.1.member();
+
+        parse_quote! {
+            fn deserialize(
+                row: #macro_internal::ColumnIterator<#frame_lifetime, #metadata_lifetime>,
+            ) -> ::std::result::Result<Self, #macro_internal::DeserializationError> {
+                let value = <#field_type as #macro_internal::DeserializeRow<#frame_lifetime, #metadata_lifetime>>::deserialize(row)
+                    .map_err(#macro_internal::row_deser_error_replace_rust_name::<Self>)?;
+                ::std::result::Result::Ok(Self { #member: value })
+            }
         }
     }
 }
