@@ -2642,6 +2642,7 @@ pub enum BuiltinDeserializationErrorKind {
     /// A deserialization failure specific to a CQL UDT.
     UdtError(UdtDeserializationErrorKind),
 
+    // TODO(2.0): This variant is unused, and should be removed.
     /// Deserialization of this CQL type is not supported by the driver.
     Unsupported,
 }

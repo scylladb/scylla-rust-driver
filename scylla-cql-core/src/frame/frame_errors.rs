@@ -397,6 +397,7 @@ pub enum CqlResultParseError {
     SchemaChangeParseError(#[from] SchemaChangeEventParseError),
     #[error("RESULT:Prepared response deserialization failed: {0}")]
     PreparedParseError(#[from] PreparedParseError),
+    // TODO(2.0): This variant is unused, and should be removed.
     #[error("RESULT:Rows response deserialization failed: {0}")]
     RawRowsParseError(#[from] RawRowsAndPagingStateResponseParseError),
     #[error("RESULT:Rows result metadata response deserialization failed: {0}")]
@@ -440,6 +441,7 @@ pub enum SchemaChangeEventParseError {
     TargetTypeParseError(LowLevelDeserializationError),
     #[error("Malformed name of keyspace affected by schema change: {0}")]
     AffectedKeyspaceParseError(LowLevelDeserializationError),
+    // TODO(2.0): This variant is unused. Remove it, or use it for table names.
     #[error("Malformed name of the table affected by schema change: {0}")]
     AffectedTableNameParseError(LowLevelDeserializationError),
     #[error("Malformed name of the target affected by schema change: {0}")]
@@ -517,7 +519,7 @@ pub enum PreparedParseError {
 /// - paging state response
 #[non_exhaustive]
 #[derive(Debug, Error, Clone)]
-// TODO(2.0): Remove the "ParseError" postfix from variants.
+// TODO(2.0): This type is unused, and should be removed.
 pub enum RawRowsAndPagingStateResponseParseError {
     /// Failed to parse metadata flags.
     #[error("Malformed metadata flags: {0}")]
@@ -693,6 +695,7 @@ pub enum CqlTypeParseError {
     TypeIdParseError(LowLevelDeserializationError),
     #[error("Malformed custom type name: {0}")]
     CustomTypeNameParseError(LowLevelDeserializationError),
+    // TODO(2.0): This variant is unused, and should be removed.
     #[error("Unsupported custom type: {0}")]
     CustomTypeUnsupported(String),
     #[error("Malformed name of UDT keyspace: {0}")]
