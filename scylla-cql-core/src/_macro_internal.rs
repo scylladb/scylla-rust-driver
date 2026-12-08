@@ -138,8 +138,8 @@ pub mod ser {
         /// `T` is not used for any sanity nor logical checks; it is only used when creating an
         /// error message.
         #[inline]
-        pub fn serialize_column<'b, T>(
-            value: &impl SerializeValue,
+        pub fn serialize_column<'b, T, V: SerializeValue>(
+            value: &V,
             spec: &ColumnSpec,
             writer: &'b mut RowWriter<'_>,
         ) -> Result<WrittenCellProof<'b>, SerializationError> {
@@ -242,14 +242,14 @@ pub mod ser {
             /// If `ENFORCE_NAME` is `true` then a check is done at runtime to verify that the name
             /// of the column matches the struct's expectation. Otherwise the name isn't checked.
             #[inline]
-            pub fn serialize<'b, T, const ENFORCE_NAME: bool>(
+            pub fn serialize<'b, T, V: SerializeValue, const ENFORCE_NAME: bool>(
                 &mut self,
                 expected: &str,
-                value: &impl SerializeValue,
+                value: &V,
                 writer: &'b mut RowWriter<'_>,
             ) -> Result<WrittenCellProof<'b>, SerializationError> {
                 let spec = self.next_spec::<T, ENFORCE_NAME>(expected)?;
-                serialize_column::<T>(value, spec, writer)
+                serialize_column::<T, V>(value, spec, writer)
             }
 
             /// Verifies that there are no remaining columns that have not been serialized
