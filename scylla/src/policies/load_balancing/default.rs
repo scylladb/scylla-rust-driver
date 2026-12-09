@@ -3594,14 +3594,19 @@ mod latency_awareness {
             let retry_period = self.retry_period;
 
             move |node| {
-                last_min_latency.load().map(|min_avg| match fast_enough(&node_avgs.read().unwrap(), node.host_id, exclusion_threshold, retry_period, minimum_measurements, min_avg) {
-                    FastEnough::Yes => true,
-                    FastEnough::No { average } => {
-                        trace!("Latency awareness: Penalising node {{address={}, datacenter={:?}, rack={:?}}} for being on average at least {} times slower (latency: {}ms) than the fastest ({}ms).",
-                                node.address, node.datacenter, node.rack, exclusion_threshold, average.as_millis(), min_avg.as_millis());
-                        false
-                    }
-                }).unwrap_or(true)
+                last_min_latency
+                    .load()
+                    .map(|min_avg| {
+                        fast_enough(
+                            &node_avgs.read().unwrap(),
+                            node,
+                            exclusion_threshold,
+                            retry_period,
+                            minimum_measurements,
+                            min_avg,
+                        )
+                    })
+                    .unwrap_or(true)
             }
         }
 
@@ -3616,23 +3621,17 @@ mod latency_awareness {
             let average_latencies = self.node_avgs.read().unwrap();
             let targets = fallback;
 
-            let (fast_targets, penalised_targets): (Vec<_>, Vec<_>) = targets.partition(|(node, _shard)|{
-                match fast_enough(
-                    average_latencies.deref(),
-                    node.host_id,
-                    self.exclusion_threshold,
-                    self.retry_period,
-                    self.minimum_measurements,
-                    min_avg_latency,
-                ) {
-                    FastEnough::Yes => true,
-                    FastEnough::No { average } => {
-                        trace!("Latency awareness: Penalising node {{address={}, datacenter={:?}, rack={:?}}} for being on average at least {} times slower (latency: {}ms) than the fastest ({}ms).",
-                                node.address, node.datacenter, node.rack, self.exclusion_threshold, average.as_millis(), min_avg_latency.as_millis());
-                        false
-                    }
-                }
-            });
+            let (fast_targets, penalised_targets): (Vec<_>, Vec<_>) =
+                targets.partition(|(node, _shard)| {
+                    fast_enough(
+                        average_latencies.deref(),
+                        node,
+                        self.exclusion_threshold,
+                        self.retry_period,
+                        self.minimum_measurements,
+                        min_avg_latency,
+                    )
+                });
 
             let skipping_penalised_targets_iterator =
                 fast_targets.into_iter().chain(penalised_targets);
@@ -3959,34 +3958,36 @@ mod latency_awareness {
         }
     }
 
-    pub(super) enum FastEnough {
-        Yes,
-        No { average: Duration },
-    }
-
     pub(super) fn fast_enough(
         average_latencies: &HashMap<Uuid, RwLock<Option<TimestampedAverage>>>,
-        node: Uuid,
+        node: &Node,
         exclusion_threshold: f64,
         retry_period: Duration,
         minimum_measurements: usize,
         min_avg: Duration,
-    ) -> FastEnough {
+    ) -> bool {
         let Some(avg) = average_latencies
-            .get(&node)
+            .get(&node.host_id)
             .and_then(|avgs| *avgs.read().unwrap())
         else {
-            return FastEnough::Yes;
+            return true;
         };
         if avg.num_measures >= minimum_measurements
             && avg.timestamp.elapsed() < retry_period
             && avg.average.as_micros() as f64 > exclusion_threshold * min_avg.as_micros() as f64
         {
-            FastEnough::No {
-                average: avg.average,
-            }
+            trace!(
+                "Latency awareness: Penalising node {{address={}, datacenter={:?}, rack={:?}}} for being on average at least {} times slower (latency: {}ms) than the fastest ({}ms).",
+                node.address,
+                node.datacenter,
+                node.rack,
+                exclusion_threshold,
+                avg.average.as_millis(),
+                min_avg.as_millis()
+            );
+            false
         } else {
-            FastEnough::Yes
+            true
         }
     }
 
