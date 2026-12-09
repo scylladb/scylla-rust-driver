@@ -122,7 +122,11 @@ impl SpeculativeExecutionPolicy for PercentileSpeculativeExecutionPolicy {
                 100
             }
         };
-        Duration::from_millis(ms)
+        // Latencies are recorded in whole milliseconds, so every request faster
+        // than 1 ms lands in the 0 bucket. A zero interval would start all
+        // speculative executions at once instead of only after a slow attempt,
+        // so wait at least the 1 ms that bucket stands for.
+        Duration::from_millis(ms.max(1))
     }
 
     fn as_any(&self) -> Option<&dyn std::any::Any> {
@@ -265,6 +269,27 @@ mod tests {
         #[cfg(feature = "metrics")]
         metrics: Arc::new(Metrics::new()),
     });
+
+    #[cfg(feature = "metrics")]
+    #[test]
+    fn test_percentile_policy_interval_is_at_least_1_ms() {
+        use crate::policies::speculative_execution::{
+            PercentileSpeculativeExecutionPolicy, SpeculativeExecutionPolicy,
+        };
+
+        let metrics = Arc::new(Metrics::new());
+        // Every request took under 1 ms, so the histogram holds only zeros.
+        for _ in 0..100 {
+            metrics.log_query_latency(0).unwrap();
+        }
+        let context = Context { metrics };
+        let policy = PercentileSpeculativeExecutionPolicy {
+            max_retry_count: 3,
+            percentile: 99.0,
+        };
+
+        assert_eq!(policy.retry_interval(&context), Duration::from_millis(1));
+    }
 
     static IGNORABLE_ERROR: Option<Result<((), Coordinator), RequestError>> = Some(Err(
         RequestError::LastAttemptError(RequestAttemptError::UnableToAllocStreamId),
