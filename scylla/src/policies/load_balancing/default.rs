@@ -3396,8 +3396,7 @@ mod latency_awareness {
     use crate::policies::load_balancing::NodeRef;
     use crate::routing::Shard;
     use std::{
-        collections::HashMap,
-        ops::Deref,
+        collections::{HashMap, VecDeque},
         sync::{
             Arc, RwLock,
             atomic::{AtomicU64, Ordering},
@@ -3611,32 +3610,35 @@ mod latency_awareness {
         }
 
         pub(super) fn wrap<'a, FallbackPlanT: Iterator<Item = (NodeRef<'a>, Option<Shard>)>>(
-            &self,
+            &'a self,
             fallback: FallbackPlanT,
         ) -> impl Iterator<Item = (NodeRef<'a>, Option<Shard>)> + use<'a, FallbackPlanT> {
             let Some(min_avg_latency) = self.last_min_latency.load() else {
                 return Either::Left(fallback); // noop, as no latency data has been collected yet
             };
 
-            let average_latencies = self.node_avgs.read().unwrap();
-            let targets = fallback;
-
-            let (fast_targets, penalised_targets): (Vec<_>, Vec<_>) =
-                targets.partition(|(node, _shard)| {
-                    fast_enough(
-                        average_latencies.deref(),
-                        node,
+            // A fallback plan is usually abandoned after its first few targets, so it is pulled
+            // only on demand. Penalised targets met on the way are buffered and yielded once
+            // the plan runs out. The minimum average is sampled once, here; each target's own
+            // average is read, under a short-lived lock, when the plan reaches that target.
+            let mut plan = fallback.fuse();
+            let mut penalised_targets = VecDeque::new();
+            Either::Right(std::iter::from_fn(move || {
+                for target in plan.by_ref() {
+                    if fast_enough(
+                        &self.node_avgs.read().unwrap(),
+                        target.0,
                         self.exclusion_threshold,
                         self.retry_period,
                         self.minimum_measurements,
                         min_avg_latency,
-                    )
-                });
-
-            let skipping_penalised_targets_iterator =
-                fast_targets.into_iter().chain(penalised_targets);
-
-            Either::Right(skipping_penalised_targets_iterator)
+                    ) {
+                        return Some(target);
+                    }
+                    penalised_targets.push_back(target);
+                }
+                penalised_targets.pop_front()
+            }))
         }
 
         pub(super) fn report_request(&self, node: &Node, latency: Duration) {
@@ -4752,8 +4754,7 @@ mod latency_awareness {
                 .map(|(node, _shard)| node.address.port());
 
             assert_eq!(wrapped.next(), Some(2));
-            // FIXME(#2207): the whole plan is pulled before the first target is yielded.
-            assert_eq!(pulled.get(), 5);
+            assert_eq!(pulled.get(), 2);
             assert_eq!(wrapped.collect::<Vec<_>>(), [3, 4, 5, 1]);
         }
 
