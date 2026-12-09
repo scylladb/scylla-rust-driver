@@ -2320,4 +2320,18 @@ mod tests {
         let (node, _) = tablet.known_leader().expect("nothing failed to resolve");
         assert_eq!(node.host_id, leader);
     }
+
+    /// A tablet learned from a TABLETS_ROUTING_V1 payload has no version, and the order of its
+    /// replicas says nothing about the leader.
+    #[test]
+    fn known_leader_of_a_versionless_tablet() {
+        let first = Uuid::from_u64_pair(1, 1);
+        let second = Uuid::from_u64_pair(1, 2);
+
+        let tablet = tablet_with_unresolvable(&[first, second], &[], None);
+
+        // Bug (#2173): the first replica is taken for the leader.
+        let (node, _) = tablet.known_leader().unwrap();
+        assert_eq!(node.host_id, first);
+    }
 }
