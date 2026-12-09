@@ -2892,6 +2892,7 @@ mod tests {
         let table_without_tablets = TableSpec::borrowed(KEYSPACE_NTS_RF_3, "table_without_tablets");
         let table_with_unresolved_leader =
             TableSpec::borrowed(KEYSPACE_NTS_RF_3, "table_with_unresolved_leader");
+        let table_learned_via_v1 = TableSpec::borrowed(KEYSPACE_NTS_RF_3, "table_learned_via_v1");
 
         struct Test<'a> {
             routing_info: RoutingInfo<'a>,
@@ -3030,6 +3031,23 @@ mod tests {
                 expected_groups: ExpectedGroupsBuilder::new()
                     .ordered([B, G, F])
                     .group([A, C, D, E])
+                    .build(),
+            },
+            // 9. Strongly consistent request whose tablet was learned via TABLETS_ROUTING_V1.
+            //    Such a tablet can outlive its keyspace being dropped and recreated as strongly
+            //    consistent under the same name. V1 does not name the leader.
+            Test {
+                routing_info: RoutingInfo {
+                    token: Some(Token::new(160)),
+                    table: Some(&table_learned_via_v1),
+                    consistency: Consistency::Quorum,
+                    ..Default::default()
+                },
+                expected_groups: ExpectedGroupsBuilder::new()
+                    // Bug (#2173): the first replica is promoted as if it were the leader.
+                    .ordered([C])
+                    .group([A, F])
+                    .group([B, D, E, G])
                     .build(),
             },
         ];
@@ -3207,9 +3225,9 @@ mod tests {
     // - KEYSPACE_NTS_RF_2 (TABLE_NTS_RF_2): eventually consistent, versioned tablet
     //   -> never leader-routed (keyspace is not strongly consistent).
     //
-    // Each tablet's replica list is injected leader-first, mimicking a mapping the driver would
-    // have cached from a TABLETS_ROUTING_V2 payload -- the only place the server reveals which
-    // replica leads the tablet's Raft group.
+    // Each versioned tablet's replica list is injected leader-first, mimicking a mapping the
+    // driver would have cached from a TABLETS_ROUTING_V2 payload -- the only place the server
+    // reveals which replica leads the tablet's Raft group.
     /// `down` lists node ids (see the numbering on [`crate::routing::locator::test`]) to leave
     /// disconnected, so that [`DefaultPolicy::is_alive`] rejects them -- simulating a node that
     /// is enabled (known, not host-filtered) but currently unreachable.
@@ -3282,6 +3300,15 @@ mod tests {
                     vec![(Uuid::from_u128(0xdead_beef), 0), replica(A), replica(F)],
                     Some(11),
                 ),
+            ),
+            // Strongly consistent, but learned via TABLETS_ROUTING_V1, so unversioned and not
+            // leader-first.
+            (
+                Arc::new(TableSpec::borrowed(
+                    KEYSPACE_NTS_RF_3,
+                    "table_learned_via_v1",
+                )),
+                RawTablet::new_for_test(1, 1000, vec![replica(C), replica(A), replica(F)], None),
             ),
         ]);
 
