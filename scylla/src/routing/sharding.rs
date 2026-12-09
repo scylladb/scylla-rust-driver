@@ -366,6 +366,17 @@ mod tests {
         );
     }
 
+    #[test]
+    fn token_from_str_normalizes_min_value() {
+        setup_tracing();
+
+        let parsed: Token = i64::MIN.to_string().parse().unwrap();
+        // FIXME: parsing skips the normalization done by `Token::new`.
+        // https://github.com/scylladb/scylla-rust-driver/issues/2174
+        assert_eq!(parsed.value(), i64::MIN);
+        assert_ne!(parsed, Token::new(i64::MIN));
+    }
+
     fn sharding_options(shard: u16, nr_shards: u16) -> HashMap<String, Vec<String>> {
         [
             (SHARD_ENTRY.to_owned(), vec![shard.to_string()]),
