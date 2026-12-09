@@ -78,7 +78,7 @@ pub struct Sharder {
 impl std::str::FromStr for Token {
     type Err = std::num::ParseIntError;
     fn from_str(s: &str) -> Result<Token, std::num::ParseIntError> {
-        Ok(Token { value: s.parse()? })
+        s.parse().map(Token::new)
     }
 }
 
@@ -371,10 +371,7 @@ mod tests {
         setup_tracing();
 
         let parsed: Token = i64::MIN.to_string().parse().unwrap();
-        // FIXME: parsing skips the normalization done by `Token::new`.
-        // https://github.com/scylladb/scylla-rust-driver/issues/2174
-        assert_eq!(parsed.value(), i64::MIN);
-        assert_ne!(parsed, Token::new(i64::MIN));
+        assert_eq!(parsed, Token::new(i64::MIN));
     }
 
     fn sharding_options(shard: u16, nr_shards: u16) -> HashMap<String, Vec<String>> {
