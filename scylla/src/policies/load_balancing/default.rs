@@ -3033,9 +3033,9 @@ mod tests {
                     .group([A, C, D, E])
                     .build(),
             },
-            // 9. Strongly consistent request whose tablet was learned via TABLETS_ROUTING_V1.
-            //    Such a tablet can outlive its keyspace being dropped and recreated as strongly
-            //    consistent under the same name. V1 does not name the leader.
+            // 9. Strongly consistent request whose tablet was learned via TABLETS_ROUTING_V1 ->
+            //    spread, no promotion. Such a tablet can outlive its keyspace being dropped and
+            //    recreated as strongly consistent under the same name. V1 does not name the leader.
             Test {
                 routing_info: RoutingInfo {
                     token: Some(Token::new(160)),
@@ -3044,9 +3044,7 @@ mod tests {
                     ..Default::default()
                 },
                 expected_groups: ExpectedGroupsBuilder::new()
-                    // Bug (#2173): the first replica is promoted as if it were the leader.
-                    .ordered([C])
-                    .group([A, F])
+                    .group([C, A, F]) // replicas, shuffled
                     .group([B, D, E, G])
                     .build(),
             },
