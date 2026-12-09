@@ -4015,6 +4015,7 @@ mod latency_awareness {
             routing::locator::test::{TABLE_INVALID, TABLE_NTS_RF_2, TABLE_NTS_RF_3},
             test_utils::setup_tracing,
         };
+        use std::cell::Cell;
         use tokio::time::Instant;
 
         trait DefaultPolicyTestExt {
@@ -4709,6 +4710,51 @@ mod latency_awareness {
                     &test.expected_groups,
                 );
             }
+        }
+
+        #[tokio::test]
+        async fn latency_awareness_wrap_puts_penalised_targets_last() {
+            setup_tracing();
+            let (policy, updater) = latency_aware_default_policy_with_explicit_updater();
+            let latency_awareness = policy.latency_awareness.as_ref().unwrap();
+            let cluster = tests::mock_cluster_state_for_token_unaware_tests().await;
+
+            let min_avg = Duration::from_millis(10);
+            let stats = |average| {
+                Some(TimestampedAverage {
+                    timestamp: Instant::now(),
+                    average,
+                    num_measures: latency_awareness.minimum_measurements,
+                })
+            };
+            // 2 is fast enough to make 1 penalised.
+            policy.set_nodes_latency_stats(
+                &cluster,
+                &[
+                    (
+                        1,
+                        stats(min_avg.mul_f64(latency_awareness.exclusion_threshold * 1.05)),
+                    ),
+                    (2, stats(min_avg)),
+                ],
+            );
+            updater.tick().await;
+
+            let mut nodes = cluster.get_nodes_info().iter().collect::<Vec<_>>();
+            nodes.sort_by_key(|node| node.address.port());
+            let pulled = Cell::new(0);
+            let plan = nodes
+                .into_iter()
+                .map(|node| (node, None))
+                .inspect(|_| pulled.set(pulled.get() + 1));
+            let mut wrapped = latency_awareness
+                .wrap(plan)
+                .map(|(node, _shard)| node.address.port());
+
+            assert_eq!(wrapped.next(), Some(2));
+            // FIXME(#2207): the whole plan is pulled before the first target is yielded.
+            assert_eq!(pulled.get(), 5);
+            assert_eq!(wrapped.collect::<Vec<_>>(), [3, 4, 5, 1]);
         }
 
         #[test]
