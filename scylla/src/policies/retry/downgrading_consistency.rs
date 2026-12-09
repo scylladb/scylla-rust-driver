@@ -67,20 +67,29 @@ impl Default for DowngradingConsistencyRetrySession {
 
 impl RetrySession for DowngradingConsistencyRetrySession {
     fn decide_should_retry(&mut self, request_info: RequestInfo) -> RetryDecision {
-        let cl = match request_info.consistency {
-            Consistency::Serial | Consistency::LocalSerial => {
-                return match request_info.error {
-                    RequestAttemptError::DbError(DbError::Unavailable { .. }, _) => {
-                        // JAVA-764: if the requested consistency level is serial, it means that the operation failed at
-                        // the paxos phase of a LWT.
-                        // Retry on the next target, on the assumption that the initial coordinator could be network-isolated.
-                        RetryDecision::RetryNextTarget(None)
-                    }
-                    _ => RetryDecision::DontRetry,
-                };
-            }
-            cl => cl,
+        let cl = request_info.consistency;
+        let failed_cl = match request_info.error {
+            RequestAttemptError::DbError(
+                DbError::Unavailable { consistency, .. }
+                | DbError::ReadTimeout { consistency, .. }
+                | DbError::WriteTimeout { consistency, .. }
+                | DbError::ReadFailure { consistency, .. }
+                | DbError::WriteFailure { consistency, .. },
+                _,
+            ) => *consistency,
+            _ => cl,
         };
+        // JAVA-764: The error reports Serial or LocalSerial for a Paxos-phase failure
+        // and the statement consistency for a commit-phase failure.
+        if matches!(failed_cl, Consistency::Serial | Consistency::LocalSerial) {
+            return match request_info.error {
+                RequestAttemptError::DbError(DbError::Unavailable { .. }, _) => {
+                    // Retry on the next target, on the assumption that the initial coordinator could be network-isolated.
+                    RetryDecision::RetryNextTarget(None)
+                }
+                _ => RetryDecision::DontRetry,
+            };
+        }
 
         fn max_likely_to_work_cl(known_ok: i32, previous_cl: Consistency) -> RetryDecision {
             let decision = if known_ok >= 3 {
@@ -265,6 +274,47 @@ mod tests {
             is_idempotent,
             consistency: cl,
         }
+    }
+
+    #[test]
+    fn unavailable_uses_failed_phase() {
+        use Consistency::{LocalSerial, One, Quorum, Serial};
+        use RetryDecision::{RetryNextTarget, RetrySameTarget};
+
+        for (statement_cl, consistency, expected) in [
+            (Quorum, Serial, RetryNextTarget(None)),
+            (Quorum, LocalSerial, RetryNextTarget(None)),
+            (Quorum, Quorum, RetrySameTarget(Some(One))),
+            (Serial, Serial, RetryNextTarget(None)),
+        ] {
+            let error = RequestAttemptError::DbError(
+                DbError::Unavailable {
+                    consistency,
+                    required: 2,
+                    alive: 1,
+                },
+                String::new(),
+            );
+            let mut session = DowngradingConsistencyRetrySession::new();
+            assert_eq!(
+                session.decide_should_retry(make_request_info_with_cl(&error, true, statement_cl)),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn serial_read_timeout_is_not_retried() {
+        let error = RequestAttemptError::DbError(
+            DbError::ReadTimeout {
+                consistency: Consistency::Serial,
+                received: 1,
+                required: 2,
+                data_present: false,
+            },
+            String::new(),
+        );
+        downgrading_consistency_policy_assert_never_retries(error, Consistency::Quorum);
     }
 
     // Asserts that downgrading consistency policy never retries for this Error
