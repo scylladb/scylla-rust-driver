@@ -2218,4 +2218,20 @@ mod tests {
             assert_eq!(parsed, expected);
         }
     }
+
+    // Quoted UDT names are rejected: https://github.com/scylladb/scylla-rust-driver/issues/2213
+    #[test]
+    fn test_quoted_udt_name_parsing() {
+        setup_tracing();
+        for s in [
+            r#""MixedCase""#,
+            r#"frozen<"MixedCase">"#,
+            r#"frozen<"int">"#,
+            r#"list<frozen<"a""b">>"#,
+            r#"map<text, frozen<"a,b<c>">>"#,
+            r#"tuple<int, frozen<"MixedCase">>"#,
+        ] {
+            map_string_to_cql_type(s).unwrap_err();
+        }
+    }
 }
