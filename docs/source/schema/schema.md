@@ -37,6 +37,7 @@ Once fetched, a snapshot of cluster's schema can be examined. The following info
    - primary key definition
    - columns
    - partitioner type
+   - indexes (tables only)
 
 Example showing how to print obtained schema information:
 
