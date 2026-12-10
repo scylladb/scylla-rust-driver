@@ -1714,7 +1714,7 @@ fn parse_cql_type(p: ParserState<'_>) -> ParseResult<(PreColumnType, ParserState
     } else if let Ok((name, p)) = parse_user_defined_type(p) {
         let typ = PreColumnType::UserDefinedType {
             frozen: false,
-            name: name.to_string(),
+            name,
         };
         Ok((typ, p))
     } else {
@@ -1750,7 +1750,13 @@ fn parse_native_type(p: ParserState) -> ParseResult<(NativeType, ParserState)> {
     Ok((typ, p))
 }
 
-fn parse_user_defined_type(p: ParserState<'_>) -> ParseResult<(&str, ParserState<'_>)> {
+/// Parses the name of a UDT. A quoted name is decoded: the quotes are stripped
+/// and each `""` becomes `"`.
+fn parse_user_defined_type(p: ParserState<'_>) -> ParseResult<(String, ParserState<'_>)> {
+    if let Ok(p) = p.accept("\"") {
+        return parse_quoted_identifier(p);
+    }
+
     // Java identifiers allow letters, underscores and dollar signs at any position
     // and digits in non-first position. Dots are accepted here because the names
     // are usually fully qualified.
@@ -1758,7 +1764,29 @@ fn parse_user_defined_type(p: ParserState<'_>) -> ParseResult<(&str, ParserState
     if tok.is_empty() {
         return Err(p.error(ParseErrorCause::Other("invalid user defined type")));
     }
-    Ok((tok, p))
+    Ok((tok.to_owned(), p))
+}
+
+/// Parses the rest of a quoted identifier, after its opening quote.
+fn parse_quoted_identifier(p: ParserState<'_>) -> ParseResult<(String, ParserState<'_>)> {
+    let mut name = String::new();
+    let p = p.parse_while(|p| {
+        let (part, p) = p.take_while(|c| c != '"');
+        name.push_str(part);
+        let p = p.accept("\"")?;
+        // `""` stands for a quote within the identifier.
+        match p.accept("\"") {
+            Ok(p) => {
+                name.push('"');
+                Ok((true, p))
+            }
+            Err(_) => Ok((false, p)),
+        }
+    })?;
+    if name.is_empty() {
+        return Err(p.error(ParseErrorCause::Other("empty quoted identifier")));
+    }
+    Ok((name, p))
 }
 
 fn freeze_type(typ: PreColumnType) -> PreColumnType {
@@ -2219,19 +2247,51 @@ mod tests {
         }
     }
 
-    // Quoted UDT names are rejected: https://github.com/scylladb/scylla-rust-driver/issues/2213
     #[test]
     fn test_quoted_udt_name_parsing() {
         setup_tracing();
-        for s in [
-            r#""MixedCase""#,
-            r#"frozen<"MixedCase">"#,
-            r#"frozen<"int">"#,
-            r#"list<frozen<"a""b">>"#,
-            r#"map<text, frozen<"a,b<c>">>"#,
-            r#"tuple<int, frozen<"MixedCase">>"#,
-        ] {
-            map_string_to_cql_type(s).unwrap_err();
+        let udt = |frozen, name: &str| PreColumnType::UserDefinedType {
+            frozen,
+            name: name.to_owned(),
+        };
+        let test_cases = [
+            (r#""MixedCase""#, udt(false, "MixedCase")),
+            (r#"frozen<"MixedCase">"#, udt(true, "MixedCase")),
+            // A UDT named like a native type.
+            (r#"frozen<"int">"#, udt(true, "int")),
+            (
+                r#"list<frozen<"a""b">>"#,
+                PreColumnType::Collection {
+                    frozen: false,
+                    typ: PreCollectionType::List(Box::new(udt(true, "a\"b"))),
+                },
+            ),
+            (
+                r#"map<text, frozen<"a,b<c>">>"#,
+                PreColumnType::Collection {
+                    frozen: false,
+                    typ: PreCollectionType::Map(
+                        Box::new(PreColumnType::Native(NativeType::Text)),
+                        Box::new(udt(true, "a,b<c>")),
+                    ),
+                },
+            ),
+            (
+                r#"tuple<int, frozen<"MixedCase">>"#,
+                PreColumnType::Tuple(vec![
+                    PreColumnType::Native(NativeType::Int),
+                    udt(true, "MixedCase"),
+                ]),
+            ),
+        ];
+
+        for (s, expected) in test_cases {
+            let parsed = map_string_to_cql_type(s).unwrap();
+            assert_eq!(parsed, expected);
+        }
+
+        for invalid in [r#""""#, r#""unterminated"#, r#"frozen<"unterminated>"#] {
+            map_string_to_cql_type(invalid).unwrap_err();
         }
     }
 }
