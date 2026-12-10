@@ -338,7 +338,7 @@ pub struct SessionConfig {
     /// If false, NO schema metadata is fetched at all (no keyspaces, no tables, nothing).
     pub fetch_schema_metadata: bool,
 
-    /// If true, full schema details (columns, partition keys, clustering keys, UDTs) are fetched.
+    /// If true, full schema details (columns, partition keys, clustering keys, indexes, UDTs) are fetched.
     /// Only has effect when fetch_schema_metadata is true.
     /// If false, only lightweight metadata needed for routing (table names, partitioners, tablet info) is fetched.
     pub fetch_full_schema_metadata: bool,

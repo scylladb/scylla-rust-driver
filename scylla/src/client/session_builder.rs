@@ -1033,12 +1033,12 @@ impl<K: SessionBuilderKind> GenericSessionBuilder<K> {
     ///
     /// When false, the driver fetches lightweight metadata necessary for proper
     /// routing (table names, partitioners, tablet info) but skips heavy metadata
-    /// like column details, partition/clustering key information, and UDTs.
+    /// like column details, partition/clustering key information, indexes, and UDTs.
     /// This significantly reduces memory usage and metadata fetch time while
     /// maintaining full driver routing functionality.
     ///
     /// When true (default), the driver fetches complete schema information
-    /// including all columns, keys, and UDTs, which can be inspected via
+    /// including all columns, keys, indexes, and UDTs, which can be inspected via
     /// ClusterState API.
     ///
     /// Note: When set to false, ClusterState::compute_token
