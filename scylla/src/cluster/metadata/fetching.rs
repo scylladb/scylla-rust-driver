@@ -734,7 +734,7 @@ impl ControlConnection {
         R: DeserializeOwnedRow + 'static,
     {
         // This function is extracted to reduce monomorphisation penalty:
-        // query_filter_keyspace_name() is going to be monomorphised into 5 distinct functions,
+        // query_filter_keyspace_name() is monomorphised once per row type it reads,
         // so it's better to extract the common part.
         async fn make_keyspace_filtered_query_pager(
             conn: &ControlConnection,
