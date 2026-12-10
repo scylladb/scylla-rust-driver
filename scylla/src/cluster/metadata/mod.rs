@@ -9,6 +9,8 @@
 //!   - [Column],
 //!   - [ColumnKind],
 //!   - [MaterializedView],
+//!   - [Index],
+//!   - [IndexKind],
 //!   - CQL types (re-exported from scylla-cql):
 //!     - [ColumnType],
 //!     - [NativeType],
@@ -278,6 +280,13 @@ pub struct Table {
     pub clustering_key: Vec<String>,
     /// Name of the partitioner used by the table.
     pub partitioner: Option<String>,
+    /// Indexes defined on the table, keyed by the index name.
+    /// Index names are unique within a keyspace.
+    ///
+    /// Empty unless full schema metadata is fetched, see
+    /// [`SessionBuilder::fetch_full_schema_metadata`](crate::client::session_builder::SessionBuilder::fetch_full_schema_metadata).
+    /// Always empty for materialized views, which cannot be indexed.
+    pub indexes: HashMap<String, Index>,
     /// Column specs for the partition key columns.
     pub(crate) pk_column_specs: Vec<ColumnSpec<'static>>,
 }
@@ -301,6 +310,47 @@ pub struct Column {
     pub typ: ColumnType<'static>,
     /// Describes role of the column in the table.
     pub kind: ColumnKind,
+}
+
+/// Describes an index defined on a table, as fetched from `system_schema.indexes`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Index {
+    /// Kind of the index.
+    pub kind: IndexKind,
+    /// Options of the index, as stored by the server.
+    ///
+    /// `target` describes what is indexed, e.g. `v` or `keys(m)`. Its format is
+    /// server-specific. Custom indexes also have `class_name`, naming their
+    /// implementation.
+    pub options: HashMap<String, String>,
+}
+
+/// Kind of an index, as reported by the `kind` column of `system_schema.indexes`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum IndexKind {
+    /// A regular secondary index.
+    Composites,
+    /// A secondary index on a `COMPACT STORAGE` table without clustering columns.
+    Keys,
+    /// An index with a custom, server-side implementation named by its
+    /// `class_name` option, e.g. a vector index or Cassandra's SAI.
+    Custom,
+    /// A kind that this driver version does not know about.
+    Other(String),
+}
+
+impl IndexKind {
+    /// Maps the raw `kind` column value from `system_schema.indexes` to an [`IndexKind`].
+    fn from_column_value(kind: String) -> Self {
+        match kind.as_str() {
+            "COMPOSITES" => Self::Composites,
+            "KEYS" => Self::Keys,
+            "CUSTOM" => Self::Custom,
+            _ => Self::Other(kind),
+        }
+    }
 }
 
 /// Represents a user defined type whose definition is missing from the metadata.
