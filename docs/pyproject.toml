@@ -17,3 +17,5 @@ dependencies = [
 
 [tool.uv]
 package = false
+exclude-newer = "7 days"
+exclude-newer-package = { sphinx-scylladb-theme = false }
