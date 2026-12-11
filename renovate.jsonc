@@ -145,6 +145,26 @@
                 "scylla/Cargo.toml"
             ],
             "dependencyDashboardApproval": true
+        },
+        {
+            "description": "Match exclude-newer in docs/pyproject.toml.",
+            "matchManagers": [
+                "pep621"
+            ],
+            "matchFileNames": [
+                "docs/pyproject.toml"
+            ],
+            "minimumReleaseAge": "7 days"
+        },
+        {
+            "description": "The theme is exempt, as in docs/pyproject.toml.",
+            "matchManagers": [
+                "pep621"
+            ],
+            "matchPackageNames": [
+                "sphinx-scylladb-theme"
+            ],
+            "minimumReleaseAge": null
         }
     ]
 }
