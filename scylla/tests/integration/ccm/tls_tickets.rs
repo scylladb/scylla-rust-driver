@@ -54,6 +54,7 @@ use tokio::net::TcpListener;
 
 use super::tls::{
     build_openssl_ca_store, openssl_010_builder_context, openssl_010_context, run_ccm_tls_test,
+    rustls_023_config_builder,
 };
 use super::tls_inspecting_proxy::{ConnRecord, Handshake, SharedRecords, TlsVersion, run_proxy};
 use crate::utils::setup_tracing;
@@ -202,7 +203,7 @@ fn make_rustls_023_config(
         TlsVersion::V1_2 => &[&rustls::version::TLS12],
         TlsVersion::V1_3 => &[&rustls::version::TLS13],
     };
-    let config = ClientConfig::builder_with_protocol_versions(versions)
+    let config = rustls_023_config_builder(versions)
         .with_root_certificates(store)
         .with_no_client_auth();
     Arc::new(config)
