@@ -108,6 +108,8 @@ if !session.shutdown_timeout(Duration::from_secs(10)).await {
 To close the connections at once, call `Session::shutdown_forced()`.
 It does not wait for the requests in flight. They fail, for example with a broken connection error.
 
+`Session::is_shutdown()` returns `true` once one of these methods started a shutdown, also while the shutdown is in progress.
+
 A `QueryPager` counts as in flight only while it fetches a page. Thus, a pager that you do not read does not delay the shutdown.
 After the shutdown, the pager returns the rows that it fetched before. When it must fetch a new page, it returns an error.
 
