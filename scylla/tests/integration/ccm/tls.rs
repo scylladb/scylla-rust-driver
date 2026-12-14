@@ -10,8 +10,9 @@ use rcgen::{
     BasicConstraints, CertificateParams, CertifiedIssuer, DistinguishedName, DnType, IsCa, KeyPair,
     SanType,
 };
-use rustls::ClientConfig;
+use rustls::crypto::aws_lc_rs::default_provider;
 use rustls::pki_types::PrivatePkcs8KeyDer;
+use rustls::{ClientConfig, ConfigBuilder, SupportedProtocolVersion, WantsVerifier};
 use scylla::client::session::{OpenSsl010Config, TlsContext};
 use tokio::fs::File;
 use tokio::io::AsyncWriteExt;
@@ -140,6 +141,16 @@ pub(super) fn build_openssl_ca_store(ca: &CertifiedIssuer<'_, KeyPair>) -> X509S
     store_builder.build()
 }
 
+/// A rustls [`ClientConfig`] builder limited to the given protocol versions.
+pub(super) fn rustls_023_config_builder(
+    versions: &[&'static SupportedProtocolVersion],
+) -> ConfigBuilder<ClientConfig, WantsVerifier> {
+    // aws-lc-rs is the crypto provider that rustls enables by default.
+    ClientConfig::builder_with_provider(Arc::new(default_provider()))
+        .with_protocol_versions(versions)
+        .unwrap()
+}
+
 /// The [`TlsContext::OpenSsl010`] flavour: a raw [`SslContextBuilder`], built into an
 /// [`SslContext`] that the driver can only use as-is.
 ///
@@ -227,7 +238,7 @@ async fn test_connect_tls_no_client_auth() {
             tracing::info!("Rustls023 sub-test");
             let mut store = rustls::RootCertStore::empty();
             store.add(ca.der().to_owned()).unwrap();
-            let client_config = ClientConfig::builder()
+            let client_config = rustls_023_config_builder(rustls::DEFAULT_VERSIONS)
                 .with_root_certificates(store)
                 .with_no_client_auth();
             let session = cluster
@@ -277,7 +288,7 @@ async fn test_tls_verifies_hostname() {
             tracing::info!("Rustls023 sub-test");
             let mut store = rustls::RootCertStore::empty();
             store.add(ca.der().to_owned()).unwrap();
-            let client_config = ClientConfig::builder()
+            let client_config = rustls_023_config_builder(rustls::DEFAULT_VERSIONS)
                 .with_root_certificates(store)
                 .with_no_client_auth();
             let _err = cluster
@@ -322,7 +333,7 @@ async fn test_connect_tls_with_client_auth() {
 
             let mut store = rustls::RootCertStore::empty();
             store.add(ca.der().to_owned()).unwrap();
-            let client_config = ClientConfig::builder()
+            let client_config = rustls_023_config_builder(rustls::DEFAULT_VERSIONS)
                 .with_root_certificates(store)
                 .with_no_client_auth();
             let _err = cluster
@@ -368,7 +379,7 @@ async fn test_connect_tls_with_client_auth() {
 
             let mut store = rustls::RootCertStore::empty();
             store.add(ca.der().to_owned()).unwrap();
-            let client_config = ClientConfig::builder()
+            let client_config = rustls_023_config_builder(rustls::DEFAULT_VERSIONS)
                 .with_root_certificates(store)
                 .with_client_auth_cert(
                     vec![client_cert.der().to_owned()],
