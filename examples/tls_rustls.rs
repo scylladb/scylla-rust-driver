@@ -9,6 +9,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use rustls::ClientConfig;
 use rustls::RootCertStore;
+use rustls::crypto::aws_lc_rs::default_provider;
 use rustls::pki_types::CertificateDer;
 use scylla::client::session::Session;
 
@@ -39,8 +40,10 @@ async fn main() -> Result<()> {
     // The nodes don't ask us for a client certificate, so no client auth.
     // The driver checks that the node's certificate covers the IP address it
     // connected to, so the nodes' certs must carry that address in their
-    // subject alternative name.
-    let client_config = ClientConfig::builder()
+    // subject alternative name. aws-lc-rs is the crypto provider that rustls
+    // enables by default.
+    let client_config = ClientConfig::builder_with_provider(Arc::new(default_provider()))
+        .with_safe_default_protocol_versions()?
         .with_root_certificates(root_store)
         .with_no_client_auth();
 
