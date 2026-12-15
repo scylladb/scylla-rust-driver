@@ -119,9 +119,11 @@ async fn start_slow_request(
     request
 }
 
-/// Checks that no background task is left, so all sockets are closed, and
-/// that the pools in `cluster_state` released their connections.
+/// Checks that the session reports the shutdown, that no background task is
+/// left, so all sockets are closed, and that the pools in `cluster_state`
+/// released their connections.
 fn assert_closed(session: &Session, cluster_state: &ClusterState) {
+    assert!(session.is_shutdown());
     assert_eq!(session.background_tasks.len(), 0);
     assert_pools_closed(cluster_state);
     // The pools also remove their connections from the metrics.
@@ -146,7 +148,9 @@ async fn shutdown_waits_for_requests_in_flight() {
 
     // The first poll closes the session to new requests.
     let mut shutdown = pin!(session.shutdown());
+    assert!(!session.is_shutdown());
     assert!(futures::poll!(shutdown.as_mut()).is_pending());
+    assert!(session.is_shutdown());
     assert_matches!(
         session.query_unpaged(SLOW_QUERY, ()).await,
         Err(ExecutionError::SessionShutDown(_))
@@ -174,6 +178,7 @@ async fn shutdown_completes_when_called_again_after_a_timeout() {
             .await
             .is_err()
     );
+    assert!(session.is_shutdown());
     assert_matches!(
         session.query_unpaged(SLOW_QUERY, ()).await,
         Err(ExecutionError::SessionShutDown(_))
