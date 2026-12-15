@@ -7,6 +7,19 @@
 mod row {
     /// ```compile_fail
     ///
+    /// // Unsized structs aren't supported yet:
+    /// // https://github.com/scylladb/scylla-rust-driver/issues/2231
+    /// #[derive(scylla_macros::SerializeRow)]
+    /// #[scylla(crate = scylla_cql_core)]
+    /// struct TestRow<T: ?Sized> {
+    ///     a: i32,
+    ///     b: T,
+    /// }
+    /// ```
+    fn _test_struct_serialization_unsized() {}
+
+    /// ```compile_fail
+    ///
     /// #[derive(scylla_macros::SerializeRow)]
     /// #[scylla(crate = scylla_cql_core, skip_name_checks)]
     /// struct TestRow {}
