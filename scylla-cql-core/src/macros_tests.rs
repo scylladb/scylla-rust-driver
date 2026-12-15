@@ -3022,10 +3022,18 @@ mod derive_macros_integration {
                 let ctx = RowSerializationContext::from_specs(&spec_wrong_type);
                 let err = <_ as SerializeRow>::serialize(&row, &ctx, &mut row_writer).unwrap_err();
                 let err = err.downcast_ref::<BuiltinSerializationError>().unwrap();
-                assert_matches!(
-                    err.kind,
-                    BuiltinSerializationErrorKind::ColumnSerializationFailed { .. }
-                );
+                let BuiltinSerializationErrorKind::ColumnSerializationFailed {
+                    err: column_err,
+                    ..
+                } = &err.kind
+                else {
+                    panic!("Expected ColumnSerializationFailed, got {:?}", err.kind);
+                };
+                let column_err = column_err
+                    .downcast_ref::<crate::serialize::value::BuiltinTypeCheckError>()
+                    .unwrap();
+                // The field is serialized through `&T`, whose impl names its own type.
+                assert_eq!(column_err.rust_name, std::any::type_name::<&Vec<i64>>());
             }
 
             #[derive(SerializeRow)]
@@ -3167,10 +3175,17 @@ mod derive_macros_integration {
                 let ctx = RowSerializationContext::from_specs(&spec_wrong_type);
                 let err = <_ as SerializeRow>::serialize(&row, &ctx, &mut writer).unwrap_err();
                 let err = err.downcast_ref::<BuiltinSerializationError>().unwrap();
-                assert_matches!(
-                    err.kind,
-                    BuiltinSerializationErrorKind::ColumnSerializationFailed { .. }
-                );
+                let BuiltinSerializationErrorKind::ColumnSerializationFailed {
+                    err: column_err,
+                    ..
+                } = &err.kind
+                else {
+                    panic!("Expected ColumnSerializationFailed, got {:?}", err.kind);
+                };
+                let column_err = column_err
+                    .downcast_ref::<crate::serialize::value::BuiltinTypeCheckError>()
+                    .unwrap();
+                assert_eq!(column_err.rust_name, std::any::type_name::<Vec<i64>>());
             }
 
             #[derive(SerializeRow, Debug)]
