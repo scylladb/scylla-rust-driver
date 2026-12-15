@@ -3630,6 +3630,42 @@ mod derive_macros_integration {
             }
 
             #[test]
+            fn test_row_serialization_unsized() {
+                #[derive(SerializeRow)]
+                #[scylla(crate = crate)]
+                struct MyRow<T: ?Sized> {
+                    a: i32,
+                    b: T,
+                }
+
+                #[derive(SerializeRow)]
+                #[scylla(crate = crate, flavor = "enforce_order")]
+                struct MyRowWithEnforcedOrder<T: ?Sized> {
+                    a: i32,
+                    b: T,
+                }
+
+                let spec = [
+                    spec("a", ColumnType::Native(NativeType::Int)),
+                    spec(
+                        "b",
+                        ColumnType::Collection {
+                            frozen: false,
+                            typ: CollectionType::List(Box::new(ColumnType::Native(
+                                NativeType::Int,
+                            ))),
+                        },
+                    ),
+                ];
+                let reference = do_serialize((1_i32, vec![2_i32, 3]), &spec);
+                let row: &MyRow<[i32]> = &MyRow { a: 1, b: [2, 3] };
+                assert_eq!(do_serialize(row, &spec), reference);
+                let row: &MyRowWithEnforcedOrder<[i32]> =
+                    &MyRowWithEnforcedOrder { a: 1, b: [2, 3] };
+                assert_eq!(do_serialize(row, &spec), reference);
+            }
+
+            #[test]
             fn test_row_serialization_generic_skipped_field() {
                 // Skipped fields are not serialized, so `MyRow<T>` must not
                 // require `T: SerializeValue`.

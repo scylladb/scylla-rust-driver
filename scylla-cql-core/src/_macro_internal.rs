@@ -138,7 +138,7 @@ pub mod ser {
         /// `T` is not used for any sanity nor logical checks; it is only used when creating an
         /// error message.
         #[inline]
-        pub fn serialize_column<'b, T, V: SerializeValue>(
+        pub fn serialize_column<'b, T: ?Sized, V: SerializeValue + ?Sized>(
             value: &V,
             spec: &ColumnSpec,
             writer: &'b mut RowWriter<'_>,
@@ -195,9 +195,9 @@ pub mod ser {
         /// Wrapper around a struct that can be serialized by name for a whole row
         ///
         /// Implementation detail of `#[derive(SerializeRow)]` when serializing by name
-        pub struct ByName<'t, T: SerializeRowByName>(pub &'t T);
+        pub struct ByName<'t, T: SerializeRowByName + ?Sized>(pub &'t T);
 
-        impl<T: SerializeRowByName> ByName<'_, T> {
+        impl<T: SerializeRowByName + ?Sized> ByName<'_, T> {
             #[inline]
             /// Serializes all the fields/columns by name
             pub fn serialize(
@@ -242,7 +242,12 @@ pub mod ser {
             /// If `ENFORCE_NAME` is `true` then a check is done at runtime to verify that the name
             /// of the column matches the struct's expectation. Otherwise the name isn't checked.
             #[inline]
-            pub fn serialize<'b, T, V: SerializeValue, const ENFORCE_NAME: bool>(
+            pub fn serialize<
+                'b,
+                T: ?Sized,
+                V: SerializeValue + ?Sized,
+                const ENFORCE_NAME: bool,
+            >(
                 &mut self,
                 expected: &str,
                 value: &V,
@@ -254,7 +259,7 @@ pub mod ser {
 
             /// Verifies that there are no remaining columns that have not been serialized
             #[inline]
-            pub fn finish<T>(mut self) -> Result<(), SerializationError> {
+            pub fn finish<T: ?Sized>(mut self) -> Result<(), SerializationError> {
                 match self.columns.next() {
                     None => Ok(()),
                     Some(spec) => Err(mk_typck_err::<T>(
@@ -266,7 +271,7 @@ pub mod ser {
             }
 
             #[inline]
-            fn next_spec<T, const ENFORCE_NAME: bool>(
+            fn next_spec<T: ?Sized, const ENFORCE_NAME: bool>(
                 &mut self,
                 expected: &str,
             ) -> Result<&ColumnSpec<'_>, SerializationError> {
@@ -290,9 +295,9 @@ pub mod ser {
         }
 
         /// Wrapper around a struct that can be serialized in order for a whole row
-        pub struct InOrder<'t, T: SerializeRowInOrder>(pub &'t T);
+        pub struct InOrder<'t, T: SerializeRowInOrder + ?Sized>(pub &'t T);
 
-        impl<T: SerializeRowInOrder> InOrder<'_, T> {
+        impl<T: SerializeRowInOrder + ?Sized> InOrder<'_, T> {
             /// Serializes all the fields/columns in order
             #[inline]
             pub fn serialize(
