@@ -28,7 +28,7 @@ pub(crate) use sharding::{ShardInfo, ShardingError};
 /// <https://github.com/scylladb/scylladb/blob/4be70bfc2bc7f133cab492b4aac7bab9c790a48c/dht/token.hh#L32>
 ///
 /// This struct is a wrapper over i64 that performs this normalization
-/// when initialized using `new()` method.
+/// when initialized using `new()` method or parsed from a string.
 pub struct Token {
     value: i64,
 }
