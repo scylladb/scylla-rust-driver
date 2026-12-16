@@ -79,9 +79,9 @@ impl ReplicaLocator {
         ));
 
         let datacenters = replication_data
-            .get_global_ring()
+            .unique_nodes_in_global_ring()
             .iter()
-            .filter_map(|(_, node)| node.datacenter.as_deref())
+            .filter_map(|node| node.datacenter.as_deref())
             .unique()
             .map(ToOwned::to_owned)
             .collect();
