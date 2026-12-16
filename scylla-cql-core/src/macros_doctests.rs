@@ -51,6 +51,27 @@ mod row {
 
     /// ```compile_fail
     ///
+    /// // Flattened field names wrongly take part in the column name collision
+    /// // check: https://github.com/scylladb/scylla-rust-driver/issues/2233
+    /// #[derive(scylla_macros::SerializeRow)]
+    /// #[scylla(crate = scylla_cql_core)]
+    /// struct Inner {
+    ///     a: i32,
+    /// }
+    ///
+    /// #[derive(scylla_macros::SerializeRow)]
+    /// #[scylla(crate = scylla_cql_core)]
+    /// struct TestRow {
+    ///     #[scylla(flatten)]
+    ///     foo: Inner,
+    ///     #[scylla(rename = "foo")]
+    ///     other: i32,
+    /// }
+    /// ```
+    fn _test_struct_serialization_flattened_field_name_collision() {}
+
+    /// ```compile_fail
+    ///
     /// #[derive(scylla_macros::DeserializeRow)]
     /// #[scylla(crate = scylla_cql_core, skip_name_checks)]
     /// struct TestRow {}
