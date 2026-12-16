@@ -408,6 +408,7 @@ impl Metrics {
         let h = self.inner.histogram.load();
 
         let (min, max) = Self::minmax(&h)?;
+        let (mean, stddev) = Self::mean_and_stddev(&h)?;
 
         // `histogram` uses the 0.0..=1.0 quantile scale.
         let quantile_args = [0.50, 0.75, 0.95, 0.98, 0.99, 0.999];
@@ -425,8 +426,8 @@ impl Metrics {
         Ok(Snapshot {
             min,
             max,
-            mean: Self::mean(&h)?,
-            stddev: Self::stddev(&h)?,
+            mean,
+            stddev,
             median,
             percentile_75,
             percentile_95,
@@ -601,23 +602,23 @@ impl Metrics {
         }
     }
 
-    fn stddev(h: &Histogram) -> Result<u64, MetricsError> {
-        let total_count = h
-            .into_iter()
-            .map(|bucket| bucket.count() as u128)
-            .sum::<u128>();
-
-        let mean = Self::mean(h)? as u128;
+    // Standard deviation needs the mean, so both are computed together
+    // to avoid computing the mean twice.
+    fn mean_and_stddev(h: &Histogram) -> Result<(u64, u64), MetricsError> {
+        let mean = Self::mean(h)?;
+        let mut total_count = 0;
         let mut variance_sum = 0;
         for bucket in h {
             let count = bucket.count() as u128;
             let mid = bucket.start().midpoint(bucket.end()) as u128;
 
+            total_count += count;
             variance_sum += count * (mid as i128 - mean as i128).pow(2) as u128;
         }
+        // `mean()` fails for an empty histogram, so `total_count` is non-zero.
         let variance = variance_sum / total_count;
 
-        Ok((variance as f64).sqrt() as u64)
+        Ok((mean, (variance as f64).sqrt() as u64))
     }
 
     fn minmax(h: &Histogram) -> Result<(u64, u64), MetricsError> {
