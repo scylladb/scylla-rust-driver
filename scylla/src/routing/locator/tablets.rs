@@ -31,9 +31,10 @@
 //! The server does not publish which replica that is: it is absent from schema and from
 //! `system.tablets`, and it can change at any time through a Raft re-election. The one place it
 //! surfaces is the `tablets-routing-v2` payload, which lists the leader first. The driver stores
-//! the replicas in that payload order, so `replicas[0]` of a cached tablet is the leader, and the
-//! built-in load balancing policy uses it to route leader-requiring requests straight there,
-//! saving the extra coordinator-to-leader hop.
+//! the replicas in that payload order, so `replicas[0]` of a tablet learned from it is the leader,
+//! and the built-in load balancing policy uses it to route leader-requiring requests straight
+//! there, saving the extra coordinator-to-leader hop. A tablet learned from a `tablets-routing-v1`
+//! payload identifies no leader.
 //!
 //! A request to such a keyspace is routed to the leader whenever its consistency level is
 //! anything other than `ONE` or `LOCAL_ONE`:
@@ -497,6 +498,12 @@ impl Tablet {
     ///
     /// Precondition: the tablet is strongly-consistent.
     pub(crate) fn known_leader(&self) -> Option<(&Arc<Node>, Shard)> {
+        // Only a TABLETS_ROUTING_V2 payload lists the leader first, and only such a
+        // payload carries a version. A V1 tablet can still be cached for a
+        // strongly-consistent table: tablets are cached by table name, so one learned
+        // before the keyspace was recreated as strongly consistent outlives that.
+        self.tablet_version?;
+
         let leader = self.replicas.all.first()?;
 
         // `failed` holds the *original* replica list, so its first entry is the
@@ -2319,5 +2326,17 @@ mod tests {
 
         let (node, _) = tablet.known_leader().expect("nothing failed to resolve");
         assert_eq!(node.host_id, leader);
+    }
+
+    /// A tablet learned from a TABLETS_ROUTING_V1 payload has no version, and the order of its
+    /// replicas says nothing about the leader.
+    #[test]
+    fn known_leader_of_a_versionless_tablet() {
+        let first = Uuid::from_u64_pair(1, 1);
+        let second = Uuid::from_u64_pair(1, 2);
+
+        let tablet = tablet_with_unresolvable(&[first, second], &[], None);
+
+        assert!(tablet.known_leader().is_none());
     }
 }
