@@ -1368,7 +1368,8 @@ impl CqlValue {
 impl std::fmt::Display for CqlValue {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         use crate::pretty::{
-            CqlStringLiteralDisplayer, HexBytes, MaybeNullDisplayer, PairDisplayer,
+            CqlIdentifierDisplayer, CqlStringLiteralDisplayer, HexBytes, MaybeNullDisplayer,
+            PairDisplayer,
         };
 
         match self {
@@ -1461,7 +1462,9 @@ impl std::fmt::Display for CqlValue {
                 f.write_str("{")?;
                 fields
                     .iter()
-                    .map(|(k, v)| PairDisplayer(k, MaybeNullDisplayer(v.as_ref())))
+                    .map(|(k, v)| {
+                        PairDisplayer(CqlIdentifierDisplayer(k), MaybeNullDisplayer(v.as_ref()))
+                    })
                     .safe_format(",")
                     .fmt(f)?;
                 f.write_str("}")?;
@@ -1635,8 +1638,6 @@ mod tests {
         );
     }
 
-    // UDT field names that need quoting are printed bare:
-    // https://github.com/scylladb/scylla-rust-driver/issues/2213
     #[test]
     fn udt_field_names_are_quoted_where_needed() {
         let fields = vec![
@@ -1652,7 +1653,7 @@ mod tests {
         };
         assert_eq!(
             value.to_string(),
-            r#"{MixedCase:1,a"b:2,select:null,false:3}"#
+            r#"{"MixedCase":1,"a""b":2,"select":null,"false":3}"#
         );
     }
 
