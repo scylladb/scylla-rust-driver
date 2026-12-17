@@ -237,8 +237,15 @@ mod derive_macros_integration {
 
             // Required `b` is missing from the UDT.
             let typ = udt_def_with_fields([("a", ColumnType::Native(NativeType::Int))]);
-            // BUG: should be an error about missing `b`.
-            do_serialize_result(Udt { a: 1, b: 2 }, &typ).unwrap();
+            let err = do_serialize_result(Udt { a: 1, b: 2 }, &typ).unwrap_err();
+            let err = err.downcast_ref::<BuiltinTypeCheckError>().unwrap();
+            // BUG: should name `b`.
+            assert_matches!(
+                &err.kind,
+                BuiltinTypeCheckErrorKind::UdtError(
+                    UdtTypeCheckErrorKind::ValueMissingForUdtField { field_name }
+                ) if field_name == "a"
+            );
 
             // Required `c` is missing from the UDT.
             let typ = udt_def_with_fields([

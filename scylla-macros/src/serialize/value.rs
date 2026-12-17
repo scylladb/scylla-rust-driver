@@ -289,8 +289,6 @@ impl Generator for FieldSortingGenerator<'_> {
             .iter()
             .map(|f| f.field_name())
             .collect::<Vec<_>>();
-        let rust_field_ignore_missing_flags =
-            self.ctx.fields.iter().map(|f| f.attrs.ignore_missing);
         let udt_field_names = rust_field_names.clone(); // For now, it's the same
         let field_types = self.ctx.fields.iter().map(|f| &f.typ).collect::<Vec<_>>();
 
@@ -423,7 +421,7 @@ impl Generator for FieldSortingGenerator<'_> {
         statements.push(parse_quote! {
             if remaining_count > 0 {
                 #(
-                    if !#nonignorable_visited_flag_names && !#rust_field_ignore_missing_flags {
+                    if !#nonignorable_visited_flag_names {
                         return ::std::result::Result::Err(mk_typck_err(
                             #crate_path::UdtTypeCheckErrorKind::ValueMissingForUdtField {
                                 field_name: <_ as ::std::string::ToString>::to_string(#rust_field_names),
