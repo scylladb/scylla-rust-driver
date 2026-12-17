@@ -425,9 +425,19 @@ async fn run_subtest(
 /// GnuTLS implementation also issues RFC 5077 tickets for TLS 1.2 - so it is what makes
 /// resumption possible for *both* TLS versions here. Flipping it back to `false` makes
 /// the TLS 1.2 sub-test fail too, not just the TLS 1.3 one.
+///
+/// Also allows TLS 1.2, which the TLS 1.2 sub-tests need: since scylladb/scylladb#33814
+/// Scylla's default priority string allows only TLS 1.3. The value set here is the one
+/// Scylla documents for allowing TLS 1.2 as well.
 async fn configure_cluster(mut cluster: Cluster) -> Cluster {
     cluster
-        .updateconf([("client_encryption_options.enable_session_tickets", "true")])
+        .updateconf([
+            ("client_encryption_options.enable_session_tickets", "true"),
+            (
+                "client_encryption_options.priority_string",
+                "SECURE128:-VERS-ALL:+VERS-TLS1.2:+VERS-TLS1.3:-GROUP-FFDHE2048:-RSA:-DHE-RSA",
+            ),
+        ])
         .await
         .unwrap();
     cluster
