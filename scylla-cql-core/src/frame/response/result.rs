@@ -592,4 +592,31 @@ mod tests {
             assert_eq!(typ.to_string(), expected);
         }
     }
+
+    // UDT names that need quoting are printed bare:
+    // https://github.com/scylladb/scylla-rust-driver/issues/2213
+    #[test]
+    fn udt_names_are_quoted_where_needed() {
+        let udt = |name: &str| ColumnType::UserDefinedType {
+            frozen: true,
+            definition: Arc::new(UserDefinedType {
+                name: name.to_owned().into(),
+                keyspace: "ks".into(),
+                field_types: vec![],
+            }),
+        };
+        let cases = [
+            ("MixedCase", "frozen<MixedCase>"),
+            ("a\"b", "frozen<a\"b>"),
+            // Keywords, including native type names.
+            ("int", "frozen<int>"),
+            ("select", "frozen<select>"),
+            // A boolean literal and a reserved type name.
+            ("true", "frozen<true>"),
+            ("byte", "frozen<byte>"),
+        ];
+        for (name, expected) in cases {
+            assert_eq!(udt(name).to_string(), expected);
+        }
+    }
 }
