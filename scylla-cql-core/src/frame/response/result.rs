@@ -5,6 +5,7 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
+use crate::pretty::CqlIdentifierDisplayer;
 use crate::utils::safe_format::IteratorSafeFormatExt;
 
 /// Specification of a table in a keyspace.
@@ -382,6 +383,10 @@ impl ColumnType<'_> {
 /// Tuples and vectors are always frozen. Schema metadata spells only
 /// a tuple with `frozen<>`, so it is printed as `frozen<tuple<...>>`
 /// even though [ColumnType::Tuple] carries no `frozen` flag.
+///
+/// A UDT name is quoted unless it is a lowercase identifier that is not
+/// a CQL keyword, boolean literal or reserved type name. Schema metadata
+/// leaves some keywords bare, so the spelling of such a name differs from it.
 impl std::fmt::Display for ColumnType<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -392,11 +397,11 @@ impl std::fmt::Display for ColumnType<'_> {
             ColumnType::UserDefinedType {
                 frozen: true,
                 definition,
-            } => write!(f, "frozen<{}>", definition.name),
+            } => write!(f, "frozen<{}>", CqlIdentifierDisplayer(&definition.name)),
             ColumnType::UserDefinedType {
                 frozen: false,
                 definition,
-            } => f.write_str(&definition.name),
+            } => CqlIdentifierDisplayer(&definition.name).fmt(f),
             ColumnType::Tuple(types) => {
                 write!(f, "frozen<tuple<{}>>", types.iter().safe_format(", "))
             }
@@ -593,8 +598,6 @@ mod tests {
         }
     }
 
-    // UDT names that need quoting are printed bare:
-    // https://github.com/scylladb/scylla-rust-driver/issues/2213
     #[test]
     fn udt_names_are_quoted_where_needed() {
         let udt = |name: &str| ColumnType::UserDefinedType {
@@ -606,14 +609,14 @@ mod tests {
             }),
         };
         let cases = [
-            ("MixedCase", "frozen<MixedCase>"),
-            ("a\"b", "frozen<a\"b>"),
+            ("MixedCase", r#"frozen<"MixedCase">"#),
+            ("a\"b", r#"frozen<"a""b">"#),
             // Keywords, including native type names.
-            ("int", "frozen<int>"),
-            ("select", "frozen<select>"),
+            ("int", r#"frozen<"int">"#),
+            ("select", r#"frozen<"select">"#),
             // A boolean literal and a reserved type name.
-            ("true", "frozen<true>"),
-            ("byte", "frozen<byte>"),
+            ("true", r#"frozen<"true">"#),
+            ("byte", r#"frozen<"byte">"#),
         ];
         for (name, expected) in cases {
             assert_eq!(udt(name).to_string(), expected);
