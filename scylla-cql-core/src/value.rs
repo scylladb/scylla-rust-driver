@@ -1635,6 +1635,27 @@ mod tests {
         );
     }
 
+    // UDT field names that need quoting are printed bare:
+    // https://github.com/scylladb/scylla-rust-driver/issues/2213
+    #[test]
+    fn udt_field_names_are_quoted_where_needed() {
+        let fields = vec![
+            ("MixedCase".to_owned(), Some(CqlValue::Int(1))),
+            ("a\"b".to_owned(), Some(CqlValue::Int(2))),
+            ("select".to_owned(), None),
+            ("false".to_owned(), Some(CqlValue::Int(3))),
+        ];
+        let value = CqlValue::UserDefinedType {
+            keyspace: "ks".to_owned(),
+            name: "typ".to_owned(),
+            fields,
+        };
+        assert_eq!(
+            value.to_string(),
+            r#"{MixedCase:1,a"b:2,select:null,false:3}"#
+        );
+    }
+
     #[test]
     fn cql_timestamp_sentinels() {
         assert_eq!(CqlTimestamp::MIN.0, i64::MIN);
