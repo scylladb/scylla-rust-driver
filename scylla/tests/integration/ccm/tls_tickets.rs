@@ -417,9 +417,9 @@ async fn run_subtest(
 // Test
 // -----------------------------------------------------------------------------
 
-/// Enables session tickets on the server. Scylla does not issue TLS session tickets by
-/// default (the `enable_session_tickets` client-encryption option defaults to `false`),
-/// so without opting in no backend could ever resume a session.
+/// Enables session tickets on the server. Scylla before 2026.3 does not issue TLS session
+/// tickets by default (the `enable_session_tickets` client-encryption option defaults to
+/// `false` there), so without opting in no backend could ever resume a session.
 ///
 /// The option is documented as controlling "TLS 1.3 session tickets", but the underlying
 /// GnuTLS implementation also issues RFC 5077 tickets for TLS 1.2 - so it is what makes
