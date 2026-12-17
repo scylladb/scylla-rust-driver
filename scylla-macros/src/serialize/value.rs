@@ -350,18 +350,16 @@ impl Generator for FieldSortingGenerator<'_> {
             #(let mut #visited_flag_names = false;)*
         });
 
-        // An iterator over names of Rust fields that can't be ignored
-        // (i.e., if UDT misses a corresponding field, an error should be raised).
-        let nonignorable_rust_field_names = self
-            .ctx
-            .fields
-            .iter()
-            .filter(|f| !f.attrs.ignore_missing)
-            .map(|f| &f.ident);
-        // An iterator over visited flags of Rust fields that can't be ignored
-        // (i.e., if UDT misses a corresponding field, an error should be raised).
-        let nonignorable_visited_flag_names =
-            nonignorable_rust_field_names.map(make_visited_flag_ident);
+        // Rust fields that can't be ignored (i.e., if UDT misses a corresponding
+        // field, an error should be raised).
+        let nonignorable_rust_fields =
+            || self.ctx.fields.iter().filter(|f| !f.attrs.ignore_missing);
+        let nonignorable_visited_flag_names = nonignorable_rust_fields()
+            .map(|f| make_visited_flag_ident(&f.ident))
+            .collect::<Vec<_>>();
+        let nonignorable_rust_field_names = nonignorable_rust_fields()
+            .map(|f| f.field_name())
+            .collect::<Vec<_>>();
 
         // Generate a variable that counts down visited fields.
         let field_count = self.ctx.fields.len();
@@ -424,7 +422,7 @@ impl Generator for FieldSortingGenerator<'_> {
                     if !#nonignorable_visited_flag_names {
                         return ::std::result::Result::Err(mk_typck_err(
                             #crate_path::UdtTypeCheckErrorKind::ValueMissingForUdtField {
-                                field_name: <_ as ::std::string::ToString>::to_string(#rust_field_names),
+                                field_name: <_ as ::std::string::ToString>::to_string(#nonignorable_rust_field_names),
                             }
                         ));
                     }
