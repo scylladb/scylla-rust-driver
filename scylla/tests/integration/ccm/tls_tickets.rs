@@ -425,7 +425,7 @@ async fn run_subtest(
 /// GnuTLS implementation also issues RFC 5077 tickets for TLS 1.2 - so it is what makes
 /// resumption possible for *both* TLS versions here. Flipping it back to `false` makes
 /// the TLS 1.2 sub-test fail too, not just the TLS 1.3 one.
-async fn enable_session_tickets(mut cluster: Cluster) -> Cluster {
+async fn configure_cluster(mut cluster: Cluster) -> Cluster {
     cluster
         .updateconf([("client_encryption_options.enable_session_tickets", "true")])
         .await
@@ -538,5 +538,5 @@ async fn test_tls_session_tickets() {
         }
     };
 
-    run_ccm_tls_test(prepare_cert, enable_session_tickets, test).await
+    run_ccm_tls_test(prepare_cert, configure_cluster, test).await
 }
