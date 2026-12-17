@@ -2294,4 +2294,36 @@ mod tests {
             map_string_to_cql_type(invalid).unwrap_err();
         }
     }
+
+    #[test]
+    fn test_quoted_udt_names_round_trip() {
+        setup_tracing();
+        let udts: PerTable<Arc<UserDefinedType<'static>>> =
+            ["MixedCase", "a\"b", "a,b<c>", "int", "my_udt"]
+                .into_iter()
+                .map(|name| {
+                    let udt = UserDefinedType {
+                        name: name.to_owned().into(),
+                        keyspace: "ks".into(),
+                        field_types: vec![],
+                    };
+                    (name.to_owned(), Arc::new(udt))
+                })
+                .collect();
+
+        for s in [
+            r#"frozen<"MixedCase">"#,
+            r#"list<frozen<"a""b">>"#,
+            r#"map<text, frozen<"a,b<c>">>"#,
+            r#"frozen<"int">"#,
+            r#"frozen<tuple<int, frozen<"MixedCase">>>"#,
+            "frozen<my_udt>",
+        ] {
+            let typ = map_string_to_cql_type(s)
+                .unwrap()
+                .into_cql_type("ks", &udts)
+                .unwrap();
+            assert_eq!(typ.to_string(), s);
+        }
+    }
 }
