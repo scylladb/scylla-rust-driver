@@ -1,4 +1,4 @@
-use std::fmt::{Display, LowerHex, UpperHex};
+use std::fmt::{Display, LowerHex, UpperHex, Write as _};
 
 pub(crate) struct HexBytes<'a>(pub(crate) &'a [u8]);
 
@@ -24,22 +24,23 @@ pub(crate) struct CqlStringLiteralDisplayer<'a>(pub(crate) &'a str);
 
 impl Display for CqlStringLiteralDisplayer<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // CQL string literals use single quotes. The only character that
-        // needs escaping is singular quote, and escaping is done by repeating
-        // the quote character.
-        f.write_str("'")?;
-        let mut first = true;
-        for part in self.0.split('\'') {
-            if first {
-                first = false;
-            } else {
-                f.write_str("''")?;
-            }
-            f.write_str(part)?;
-        }
-        f.write_str("'")?;
-        Ok(())
+        // CQL string literals use single quotes.
+        write_quoted(f, self.0, '\'')
     }
+}
+
+/// Writes `s` between `quote`s. The only character that needs escaping is
+/// `quote` itself, and escaping is done by repeating it.
+fn write_quoted(f: &mut std::fmt::Formatter<'_>, s: &str, quote: char) -> std::fmt::Result {
+    f.write_char(quote)?;
+    for (i, part) in s.split(quote).enumerate() {
+        if i > 0 {
+            f.write_char(quote)?;
+            f.write_char(quote)?;
+        }
+        f.write_str(part)?;
+    }
+    f.write_char(quote)
 }
 
 pub(crate) struct PairDisplayer<K, V>(pub(crate) K, pub(crate) V);
