@@ -15,7 +15,6 @@
 //! - Parsing CQL type strings into structured type representations
 
 use std::borrow::BorrowMut;
-use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::fmt::{self, Formatter};
 use std::net::{IpAddr, SocketAddr};
@@ -1033,7 +1032,10 @@ impl ControlConnection {
 }
 
 fn topo_sort_udts(udts: &mut Vec<UdtRowWithParsedFieldTypes>) -> Result<(), UdtMetadataError> {
-    fn do_with_referenced_udts(what: &mut impl FnMut(&str), pre_cql_type: &PreColumnType) {
+    fn do_with_referenced_udts<'a>(
+        what: &mut impl FnMut(&'a str),
+        pre_cql_type: &'a PreColumnType,
+    ) {
         match pre_cql_type {
             PreColumnType::Native(_) => (),
             PreColumnType::Collection { typ: type_, .. } => match type_ {
@@ -1053,26 +1055,22 @@ fn topo_sort_udts(udts: &mut Vec<UdtRowWithParsedFieldTypes>) -> Result<(), UdtM
         }
     }
 
-    // Build an indegree map: for each node in the graph, how many directly depending types it has.
-    let mut indegs = udts
-        .drain(..)
-        .map(|def| {
-            (
-                (def.keyspace_name.clone(), def.type_name.clone()),
-                (def, Cell::new(0u32)),
-            )
-        })
-        .collect::<HashMap<_, _>>();
+    // Position of each UDT in `udts`, by keyspace and type name. The names are
+    // borrowed from `udts`, so neither building the map nor lookups allocate.
+    let indices: HashMap<(&str, &str), usize> = udts
+        .iter()
+        .enumerate()
+        .map(|(idx, def)| ((def.keyspace_name.as_str(), def.type_name.as_str()), idx))
+        .collect();
+
+    // For each node in the graph, how many directly depending types it has.
+    let mut indegs = vec![0u32; udts.len()];
 
     // For each node in the graph...
-    for (def, _) in indegs.values() {
-        let mut increment_referred_udts = |type_name: &str| {
-            let deg = indegs
-                .get(&(def.keyspace_name.clone(), type_name.to_string()))
-                .map(|(_, count)| count);
-
-            if let Some(deg_cell) = deg {
-                deg_cell.set(deg_cell.get() + 1);
+    for def in udts.iter() {
+        let mut increment_referred_udts = |type_name| {
+            if let Some(&idx) = indices.get(&(def.keyspace_name.as_str(), type_name)) {
+                indegs[idx] += 1;
             }
         };
 
@@ -1082,47 +1080,46 @@ fn topo_sort_udts(udts: &mut Vec<UdtRowWithParsedFieldTypes>) -> Result<(), UdtM
         }
     }
 
-    let mut sorted = Vec::with_capacity(indegs.len());
+    let mut sorted = Vec::with_capacity(udts.len());
     let mut next_idx = 0;
 
-    // Schedule keys that had an initial indeg of 0
-    for (key, _) in indegs.iter().filter(|(_, (_, deg))| deg.get() == 0) {
-        sorted.push(key);
-    }
+    // Schedule UDTs that had an initial indeg of 0
+    sorted.extend((0..udts.len()).filter(|&idx| indegs[idx] == 0));
 
-    while let Some(key @ (keyspace, _type_name)) = sorted.get(next_idx).copied() {
+    while let Some(&idx) = sorted.get(next_idx) {
         next_idx += 1;
+        let def = &udts[idx];
         // Decrement the counters of all UDTs that this UDT depends upon
         // and then schedule them if their counter drops to 0
-        let mut decrement_referred_udts = |type_name: &str| {
-            let key_value = indegs.get_key_value(&(keyspace.clone(), type_name.to_string()));
-
-            if let Some((ref_key, (_, cnt))) = key_value {
-                let new_cnt = cnt.get() - 1;
-                cnt.set(new_cnt);
-                if new_cnt == 0 {
-                    sorted.push(ref_key);
+        let mut decrement_referred_udts = |type_name| {
+            if let Some(&ref_idx) = indices.get(&(def.keyspace_name.as_str(), type_name)) {
+                indegs[ref_idx] -= 1;
+                if indegs[ref_idx] == 0 {
+                    sorted.push(ref_idx);
                 }
             }
         };
 
-        let def = &indegs.get(key).unwrap().0;
         // For each type referred by the node...
         for field_type in def.field_types.iter() {
             do_with_referenced_udts(&mut decrement_referred_udts, field_type);
         }
     }
 
-    if sorted.len() < indegs.len() {
+    if sorted.len() < udts.len() {
         // Some UDTs could not become leaves in the graph, which implies cycles.
         return Err(UdtMetadataError::CircularTypeDependency);
     }
 
-    let owned_sorted = sorted.into_iter().cloned().collect::<Vec<_>>();
-    assert!(udts.is_empty());
-    for key in owned_sorted.into_iter().rev() {
-        udts.push(indegs.remove(&key).unwrap().0);
-    }
+    let mut defs: Vec<_> = udts.drain(..).map(Some).collect();
+    // Without cycles, `sorted` holds each index exactly once,
+    // so every `take` finds its UDT.
+    udts.extend(
+        sorted
+            .into_iter()
+            .rev()
+            .map(|idx| defs[idx].take().expect("each index is sorted once")),
+    );
 
     Ok(())
 }
