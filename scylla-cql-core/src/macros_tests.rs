@@ -3941,6 +3941,57 @@ mod derive_macros_integration {
                 };
                 assert_eq!(do_serialize(row, &spec), reference);
             }
+
+            #[test]
+            fn test_row_serialization_flattened_field_name_not_a_column() {
+                // A flattened field has no column of its own, so another
+                // field may use its name as a column name.
+                #[derive(SerializeRow)]
+                #[scylla(crate = crate)]
+                struct Inner {
+                    a: i32,
+                }
+
+                #[derive(SerializeRow)]
+                #[scylla(crate = crate)]
+                struct MyRow {
+                    #[scylla(flatten)]
+                    foo: Inner,
+                    #[scylla(rename = "foo")]
+                    other: i32,
+                }
+
+                #[derive(SerializeRow)]
+                #[scylla(crate = crate, flavor = "enforce_order")]
+                struct InnerWithEnforcedOrder {
+                    a: i32,
+                }
+
+                #[derive(SerializeRow)]
+                #[scylla(crate = crate, flavor = "enforce_order")]
+                struct MyRowWithEnforcedOrder {
+                    #[scylla(flatten)]
+                    foo: InnerWithEnforcedOrder,
+                    #[scylla(rename = "foo")]
+                    other: i32,
+                }
+
+                let spec = [
+                    spec("a", ColumnType::Native(NativeType::Int)),
+                    spec("foo", ColumnType::Native(NativeType::Int)),
+                ];
+                let reference = do_serialize((1_i32, 2_i32), &spec);
+                let row = MyRow {
+                    foo: Inner { a: 1 },
+                    other: 2,
+                };
+                assert_eq!(do_serialize(row, &spec), reference);
+                let row = MyRowWithEnforcedOrder {
+                    foo: InnerWithEnforcedOrder { a: 1 },
+                    other: 2,
+                };
+                assert_eq!(do_serialize(row, &spec), reference);
+            }
         }
 
         mod deserialize {
