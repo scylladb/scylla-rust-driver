@@ -33,6 +33,7 @@ macro_rules! test_crate {
             {
             }
             derived::<TestStruct>();
+            derived::<TransparentStruct>();
         }
         #[test]
         fn test_row_ser_deser() {
@@ -401,6 +402,43 @@ macro_rules! test_crate {
         struct GenericFlattenOrdered<T> {
             #[scylla(flatten)]
             inner: T,
+        }
+
+        // Test transparent structs
+        #[derive(
+            _scylla::DeserializeRow,
+            _scylla::SerializeRow,
+            _scylla::DeserializeValue,
+            _scylla::SerializeValue,
+            Debug,
+            PartialEq,
+        )]
+        #[scylla(crate = _scylla, transparent)]
+        struct TransparentStruct(TestStruct);
+
+        #[derive(
+            _scylla::DeserializeRow,
+            _scylla::SerializeRow,
+            _scylla::DeserializeValue,
+            _scylla::SerializeValue,
+            Debug,
+            PartialEq,
+        )]
+        #[scylla(crate = _scylla, transparent)]
+        #[expect(dead_code)]
+        struct GenericTransparentStruct<T>
+        where
+            T: MyTrait,
+        {
+            inner: T,
+        }
+
+        #[derive(_scylla::SerializeRow)]
+        #[scylla(crate = _scylla)]
+        #[expect(dead_code)]
+        struct FlattenTransparent {
+            #[scylla(flatten)]
+            inner: TransparentStruct,
         }
     };
 }

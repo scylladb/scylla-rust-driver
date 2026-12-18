@@ -94,6 +94,9 @@ mod execution_profiles {
 }
 
 mod data_types {
+    mod data_types {
+        #![doc = include_str!("../../docs/source/data-types/data-types.md")]
+    }
     mod primitive {
         #![doc = include_str!("../../docs/source/data-types/primitive.md")]
     }
