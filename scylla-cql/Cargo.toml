@@ -83,7 +83,7 @@ stable_deref_trait = "1.2"
 # we could manually do what this macro does.
 thiserror = "2.0.6"
 # Useful operations on iterators and Either type.
-itertools = "0.15.0"
+itertools = "0.16.0"
 # Compression algorithms
 snap = "1.0"
 lz4_flex = "0.14.0"
