@@ -60,6 +60,11 @@ impl InFlightRequests {
         self.tracker.close();
     }
 
+    /// Returns `true` once [`close`](Self::close) was called.
+    pub(crate) fn is_closed(&self) -> bool {
+        self.tracker.is_closed()
+    }
+
     /// Waits until the counter is closed and no request is in flight.
     pub(crate) async fn wait_idle(&self) {
         self.tracker.wait().await;

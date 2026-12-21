@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use darling::FromAttributes;
 use proc_macro::TokenStream;
+use syn::ext::IdentExt;
 use syn::parse_quote;
 
 use crate::Flavor;
@@ -51,7 +52,7 @@ impl Field {
     fn field_name(&self) -> String {
         match &self.attrs.rename {
             Some(name) => name.clone(),
-            None => self.ident.to_string(),
+            None => self.ident.unraw().to_string(),
         }
     }
 
@@ -97,7 +98,6 @@ pub(crate) fn derive_serialize_value(
     let input: syn::DeriveInput = syn::parse(tokens_input)?;
     let struct_name = input.ident.clone();
     let named_fields = crate::parser::parse_named_fields(&input, "SerializeValue")?;
-    let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
     let attributes = Attributes::from_attributes(&input.attrs)?;
 
     let crate_path = attributes.crate_path();
@@ -126,6 +126,17 @@ pub(crate) fn derive_serialize_value(
     };
 
     let serialize_item = generator.generate_serialize();
+
+    let mut generics = input.generics.clone();
+    generics
+        .make_where_clause()
+        .predicates
+        .extend(crate::generics::field_bounds(
+            &input.generics,
+            ctx.fields.iter().map(|f| &f.typ),
+            implemented_trait.clone(),
+        ));
+    let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
 
     let res = parse_quote! {
         #[automatically_derived]
@@ -279,8 +290,6 @@ impl Generator for FieldSortingGenerator<'_> {
             .iter()
             .map(|f| f.field_name())
             .collect::<Vec<_>>();
-        let rust_field_ignore_missing_flags =
-            self.ctx.fields.iter().map(|f| f.attrs.ignore_missing);
         let udt_field_names = rust_field_names.clone(); // For now, it's the same
         let field_types = self.ctx.fields.iter().map(|f| &f.typ).collect::<Vec<_>>();
 
@@ -330,7 +339,10 @@ impl Generator for FieldSortingGenerator<'_> {
         );
 
         fn make_visited_flag_ident(field_name: &syn::Ident) -> syn::Ident {
-            syn::Ident::new(&format!("visited_flag_{field_name}"), field_name.span())
+            syn::Ident::new(
+                &format!("visited_flag_{}", field_name.unraw()),
+                field_name.span(),
+            )
         }
 
         // Generate a "visited" flag for each field
@@ -342,18 +354,16 @@ impl Generator for FieldSortingGenerator<'_> {
             #(let mut #visited_flag_names = false;)*
         });
 
-        // An iterator over names of Rust fields that can't be ignored
-        // (i.e., if UDT misses a corresponding field, an error should be raised).
-        let nonignorable_rust_field_names = self
-            .ctx
-            .fields
-            .iter()
-            .filter(|f| !f.attrs.ignore_missing)
-            .map(|f| &f.ident);
-        // An iterator over visited flags of Rust fields that can't be ignored
-        // (i.e., if UDT misses a corresponding field, an error should be raised).
-        let nonignorable_visited_flag_names =
-            nonignorable_rust_field_names.map(make_visited_flag_ident);
+        // Rust fields that can't be ignored (i.e., if UDT misses a corresponding
+        // field, an error should be raised).
+        let nonignorable_rust_fields =
+            || self.ctx.fields.iter().filter(|f| !f.attrs.ignore_missing);
+        let nonignorable_visited_flag_names = nonignorable_rust_fields()
+            .map(|f| make_visited_flag_ident(&f.ident))
+            .collect::<Vec<_>>();
+        let nonignorable_rust_field_names = nonignorable_rust_fields()
+            .map(|f| f.field_name())
+            .collect::<Vec<_>>();
 
         // Generate a variable that counts down visited fields.
         let field_count = self.ctx.fields.len();
@@ -413,10 +423,10 @@ impl Generator for FieldSortingGenerator<'_> {
         statements.push(parse_quote! {
             if remaining_count > 0 {
                 #(
-                    if !#nonignorable_visited_flag_names && !#rust_field_ignore_missing_flags {
+                    if !#nonignorable_visited_flag_names {
                         return ::std::result::Result::Err(mk_typck_err(
                             #crate_path::UdtTypeCheckErrorKind::ValueMissingForUdtField {
-                                field_name: <_ as ::std::string::ToString>::to_string(#rust_field_names),
+                                field_name: <_ as ::std::string::ToString>::to_string(#nonignorable_rust_field_names),
                             }
                         ));
                     }
@@ -425,11 +435,11 @@ impl Generator for FieldSortingGenerator<'_> {
         });
 
         parse_quote! {
-            fn serialize<'b>(
+            fn serialize<'_scylla_ser_value_writer_buffer>(
                 &self,
                 typ: &#crate_path::ColumnType,
-                writer: #crate_path::CellWriter<'b>,
-            ) -> ::std::result::Result<#crate_path::WrittenCellProof<'b>, #crate_path::SerializationError> {
+                writer: #crate_path::CellWriter<'_scylla_ser_value_writer_buffer>,
+            ) -> ::std::result::Result<#crate_path::WrittenCellProof<'_scylla_ser_value_writer_buffer>, #crate_path::SerializationError> {
                 #(#statements)*
                 let proof = #crate_path::CellValueBuilder::finish(builder)
                     .map_err(|_| #crate_path::SerializationError::new(
@@ -545,11 +555,11 @@ impl Generator for FieldOrderedGenerator<'_> {
         }
 
         parse_quote! {
-            fn serialize<'b>(
+            fn serialize<'_scylla_ser_value_writer_buffer>(
                 &self,
                 typ: &#crate_path::ColumnType,
-                writer: #crate_path::CellWriter<'b>,
-            ) -> ::std::result::Result<#crate_path::WrittenCellProof<'b>, #crate_path::SerializationError> {
+                writer: #crate_path::CellWriter<'_scylla_ser_value_writer_buffer>,
+            ) -> ::std::result::Result<#crate_path::WrittenCellProof<'_scylla_ser_value_writer_buffer>, #crate_path::SerializationError> {
                 #(#statements)*
                 let proof = #crate_path::CellValueBuilder::finish(builder)
                     .map_err(|_| #crate_path::SerializationError::new(

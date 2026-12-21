@@ -349,7 +349,7 @@ pub struct BuiltinTypeCheckError {
 }
 
 /// Creates a [`BuiltinTypeCheckError`] with the given kind.
-pub fn mk_typck_err<T>(kind: impl Into<BuiltinTypeCheckErrorKind>) -> SerializationError {
+pub fn mk_typck_err<T: ?Sized>(kind: impl Into<BuiltinTypeCheckErrorKind>) -> SerializationError {
     mk_typck_err_named(std::any::type_name::<T>(), kind)
 }
 
@@ -376,7 +376,7 @@ pub struct BuiltinSerializationError {
 }
 
 /// Creates a [`BuiltinSerializationError`] with the given kind.
-pub fn mk_ser_err<T>(kind: impl Into<BuiltinSerializationErrorKind>) -> SerializationError {
+pub fn mk_ser_err<T: ?Sized>(kind: impl Into<BuiltinSerializationErrorKind>) -> SerializationError {
     mk_ser_err_named(std::any::type_name::<T>(), kind)
 }
 

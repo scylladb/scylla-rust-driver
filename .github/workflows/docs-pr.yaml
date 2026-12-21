@@ -27,7 +27,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install uv
-        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
         with:
           working-directory: docs
           enable-cache: true
@@ -41,7 +41,7 @@ jobs:
 
       - name: Summarize docs diagnostics
         if: always() && steps.docs-build.outcome != 'skipped'
-        uses: scylladb/sphinx-scylladb-theme/.github/actions/docs-report@0d821fc4038ee9ad6363362c02035132489bf3f6
+        uses: scylladb/sphinx-scylladb-theme/.github/actions/docs-report@e515faac13ec3528d80f3706e1c9e5b4058154ad # 1.11.0
         with:
           build-outcome: ${{ steps.docs-build.outcome }}
 

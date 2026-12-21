@@ -2539,6 +2539,19 @@ impl Session {
         self.background_tasks.stop_all().await;
     }
 
+    /// Returns `true` once a shutdown has started.
+    ///
+    /// A shutdown starts when the future of [`shutdown`](Self::shutdown),
+    /// [`shutdown_timeout`](Self::shutdown_timeout) or
+    /// [`shutdown_forced`](Self::shutdown_forced) is first polled. From then
+    /// on, the session rejects new requests. Thus, this method returns `true`
+    /// also while the shutdown is in progress, and after it was cancelled.
+    ///
+    /// Once this method returns `true`, it never returns `false` again.
+    pub fn is_shutdown(&self) -> bool {
+        self.in_flight.is_closed()
+    }
+
     /// Access metrics collected by the driver.
     ///
     /// Driver collects various metrics like number of queries or query latencies.
