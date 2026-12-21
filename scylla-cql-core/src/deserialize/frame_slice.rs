@@ -108,6 +108,10 @@ impl<'frame> FrameSlice<'frame> {
     }
 
     /// Returns a mutable reference to the subslice.
+    ///
+    /// Only replace the subslice with a part of the original frame, for example
+    /// to skip consumed bytes. Otherwise, [`FrameSlice::to_bytes`] may panic,
+    /// because it returns a view into the original frame instead of copying.
     #[inline]
     pub fn as_slice_mut(&mut self) -> &mut &'frame [u8] {
         &mut self.frame_subslice
@@ -126,6 +130,12 @@ impl<'frame> FrameSlice<'frame> {
 
     /// Returns a new Bytes object which is a subslice of the original Bytes
     /// frame slice object.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the subslice and the original frame are both non-empty and the
+    /// subslice is not contained in the original frame. This can only happen if
+    /// the subslice was replaced through [`FrameSlice::as_slice_mut`].
     #[inline]
     // Check triggers because `self` is `Copy`, so `to_` should take it by value.
     // TODO(2.0): Take self by value.
