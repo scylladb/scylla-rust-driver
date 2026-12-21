@@ -78,7 +78,7 @@ pub struct Sharder {
 impl std::str::FromStr for Token {
     type Err = std::num::ParseIntError;
     fn from_str(s: &str) -> Result<Token, std::num::ParseIntError> {
-        Ok(Token { value: s.parse()? })
+        s.parse().map(Token::new)
     }
 }
 
@@ -364,6 +364,14 @@ mod tests {
             }),
             3
         );
+    }
+
+    #[test]
+    fn token_from_str_normalizes_min_value() {
+        setup_tracing();
+
+        let parsed: Token = i64::MIN.to_string().parse().unwrap();
+        assert_eq!(parsed, Token::new(i64::MIN));
     }
 
     fn sharding_options(shard: u16, nr_shards: u16) -> HashMap<String, Vec<String>> {
