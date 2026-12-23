@@ -1557,10 +1557,20 @@ impl ProxyWorker {
         let registered = Arc::clone(&event_registered_flag);
         let cc_senders = Arc::clone(&cc_event_sender);
         self.run_until_interrupted("request_processor", async move |driver_addr, _, real_addr| {
+            let mut reaction_tasks = tokio::task::JoinSet::new();
             'mainloop: loop {
-                match requests_rx.recv().await {
-                    Some(request) => {
-                        if request.opcode == RequestOpcode::Register {
+                let Some(request) = (tokio::select! {
+                    task_res = reaction_tasks.join_next(), if !reaction_tasks.is_empty() => {
+                        if let Err(err) = task_res.expect("reaction_tasks is not empty") {
+                            warn!("Rule reaction task failed: {err}");
+                        }
+                        continue 'mainloop;
+                    }
+                    request = requests_rx.recv() => request,
+                }) else {
+                    return Ok(());
+                };
+                if request.opcode == RequestOpcode::Register {
                             event_registered_flag.store(true, Ordering::Relaxed);
                             // Expose this connection's driver-facing sender so
                             // that RunningNode::inject_event_to_cc() can push
@@ -1672,7 +1682,7 @@ impl ProxyWorker {
                                     }
                                 };
 
-                                crate::spawn(async {
+                                let _ = reaction_tasks.spawn(async {
                                     futures::join!(pass_action, forge_action, drop_action);
                                 });
 
@@ -1680,9 +1690,6 @@ impl ProxyWorker {
                             }
                         }
                         let _ = cluster_tx.send(request); // default action
-                    }
-                    None => return Ok(()),
-                }
             }
         })
         .await;
@@ -1717,10 +1724,20 @@ impl ProxyWorker {
     ) {
         let shard = self.shard;
         self.run_until_interrupted("response_processor", async move |driver_addr, _, real_addr| {
+            let mut reaction_tasks = tokio::task::JoinSet::new();
             'mainloop: loop {
-                match responses_rx.recv().await {
-                    Some(response) => {
-                        prepared_statements.on_response(
+                let Some(response) = (tokio::select! {
+                    task_res = reaction_tasks.join_next(), if !reaction_tasks.is_empty() => {
+                        if let Err(err) = task_res.expect("reaction_tasks is not empty") {
+                            warn!("Rule reaction task failed: {err}");
+                        }
+                        continue 'mainloop;
+                    }
+                    response = responses_rx.recv() => response,
+                }) else {
+                    return Ok(());
+                };
+                prepared_statements.on_response(
                             response.params.stream,
                             response.opcode,
                             &response.body,
@@ -1800,7 +1817,7 @@ impl ProxyWorker {
                                     }
                                 };
 
-                                crate::spawn(async {
+                                let _ = reaction_tasks.spawn(async {
                                     futures::join!(pass_action, forge_action, drop_action);
                                 });
 
@@ -1808,9 +1825,6 @@ impl ProxyWorker {
                             }
                         }
                         let _ = driver_tx.send(response); // default action
-                    }
-                    None => return Ok(()),
-                }
             }
         })
         .await
@@ -3813,5 +3827,189 @@ mod tests {
             running_proxy.finish().await,
             Err(ProxyError::Worker(WorkerError::DriverDisconnected(_)))
         );
+    }
+
+    #[tokio::test]
+    async fn request_reaction_task_is_aborted_when_connection_closes() {
+        setup_tracing();
+        let proxy_addr = next_local_address_with_port(9876);
+        let (feedback_tx, mut feedback_rx) = mpsc::unbounded_channel();
+        let called = Arc::new(AtomicBool::new(false));
+        let called_in_task = Arc::clone(&called);
+        let rule = RequestRule(
+            Condition::ConnectionSeqNo(0).and(Condition::RequestOpcode(RequestOpcode::Options)),
+            RequestReaction::forge_response_with_delay(
+                Duration::from_millis(150),
+                Arc::new(move |RequestFrame { params, .. }| {
+                    called_in_task.store(true, Ordering::SeqCst);
+                    ResponseFrame::new(
+                        params.for_response(),
+                        ResponseOpcode::Supported,
+                        Bytes::new(),
+                    )
+                }),
+            )
+            .with_feedback_when_performed(feedback_tx),
+        );
+        let proxy = Proxy::new([Node::new_dry_mode(proxy_addr, Some(vec![rule]))]);
+        let running_proxy = proxy.run().await.unwrap();
+
+        let mut driver_conn = TcpStream::connect(proxy_addr).await.unwrap();
+        let params = FrameParams {
+            flags: 0,
+            version: 0x04,
+            stream: 0,
+        };
+        write_frame(
+            params,
+            FrameOpcode::Request(RequestOpcode::Options),
+            b"",
+            &mut driver_conn,
+            &no_compression(),
+        )
+        .await
+        .unwrap();
+        feedback_rx.recv().await.unwrap();
+
+        mem::drop(driver_conn);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(
+            !called.load(Ordering::SeqCst),
+            "request reaction task ran after its connection closed"
+        );
+        let _ = running_proxy.finish().await;
+    }
+
+    #[tokio::test]
+    async fn request_reaction_task_is_aborted_by_finish() {
+        setup_tracing();
+        let proxy_addr = next_local_address_with_port(9876);
+        let (feedback_tx, mut feedback_rx) = mpsc::unbounded_channel();
+        let called = Arc::new(AtomicBool::new(false));
+        let called_in_task = Arc::clone(&called);
+        let rule = RequestRule(
+            Condition::RequestOpcode(RequestOpcode::Options),
+            RequestReaction::forge_response_with_delay(
+                Duration::from_millis(150),
+                Arc::new(move |RequestFrame { params, .. }| {
+                    called_in_task.store(true, Ordering::SeqCst);
+                    ResponseFrame::new(
+                        params.for_response(),
+                        ResponseOpcode::Supported,
+                        Bytes::new(),
+                    )
+                }),
+            )
+            .with_feedback_when_performed(feedback_tx),
+        );
+        let proxy = Proxy::new([Node::new_dry_mode(proxy_addr, Some(vec![rule]))]);
+        let running_proxy = proxy.run().await.unwrap();
+
+        let mut driver_conn = TcpStream::connect(proxy_addr).await.unwrap();
+        let params = FrameParams {
+            flags: 0,
+            version: 0x04,
+            stream: 0,
+        };
+        write_frame(
+            params,
+            FrameOpcode::Request(RequestOpcode::Options),
+            b"",
+            &mut driver_conn,
+            &no_compression(),
+        )
+        .await
+        .unwrap();
+        feedback_rx.recv().await.unwrap();
+
+        tokio::time::timeout(Duration::from_secs(1), running_proxy.finish())
+            .await
+            .expect("finish timed out")
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(
+            !called.load(Ordering::SeqCst),
+            "request reaction task ran after finish returned"
+        );
+    }
+
+    #[tokio::test]
+    async fn response_reaction_task_is_aborted_when_connection_closes() {
+        setup_tracing();
+        let real_addr = next_local_address_with_port(9876);
+        let proxy_addr = next_local_address_with_port(9876);
+        let mock_node_listener = TcpListener::bind(real_addr).await.unwrap();
+        let (feedback_tx, mut feedback_rx) = mpsc::unbounded_channel();
+        let called = Arc::new(AtomicBool::new(false));
+        let called_in_task = Arc::clone(&called);
+        let rule = ResponseRule(
+            Condition::ResponseOpcode(ResponseOpcode::Supported),
+            ResponseReaction::forge_response_with_delay(
+                Duration::from_millis(150),
+                Arc::new(move |ResponseFrame { params, .. }| {
+                    called_in_task.store(true, Ordering::SeqCst);
+                    RequestFrame::new(
+                        FrameParams {
+                            flags: 0,
+                            version: 0x04,
+                            stream: params.stream,
+                        },
+                        RequestOpcode::Options,
+                        Bytes::new(),
+                    )
+                }),
+            )
+            .with_feedback_when_performed(feedback_tx),
+        );
+        let proxy = Proxy::new([Node::new(
+            real_addr,
+            proxy_addr,
+            ShardAwareness::Unaware,
+            None,
+            Some(vec![rule]),
+        )]);
+        let running_proxy = proxy.run().await.unwrap();
+
+        let (mut driver_conn, mut node_conn) = join(
+            async { TcpStream::connect(proxy_addr).await.unwrap() },
+            async { mock_node_listener.accept().await.unwrap().0 },
+        )
+        .await;
+        let params = FrameParams {
+            flags: 0,
+            version: 0x04,
+            stream: 0,
+        };
+        write_frame(
+            params,
+            FrameOpcode::Request(RequestOpcode::Options),
+            b"",
+            &mut driver_conn,
+            &no_compression(),
+        )
+        .await
+        .unwrap();
+        let _request = read_request_frame(&mut node_conn, &no_compression())
+            .await
+            .unwrap();
+        write_frame(
+            params.for_response(),
+            FrameOpcode::Response(ResponseOpcode::Supported),
+            b"",
+            &mut node_conn,
+            &no_compression(),
+        )
+        .await
+        .unwrap();
+        feedback_rx.recv().await.unwrap();
+
+        mem::drop(driver_conn);
+        mem::drop(node_conn);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(
+            !called.load(Ordering::SeqCst),
+            "response reaction task ran after its connection closed"
+        );
+        let _ = running_proxy.finish().await;
     }
 }
