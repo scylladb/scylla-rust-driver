@@ -3396,8 +3396,7 @@ mod latency_awareness {
     use crate::policies::load_balancing::NodeRef;
     use crate::routing::Shard;
     use std::{
-        collections::HashMap,
-        ops::Deref,
+        collections::{HashMap, VecDeque},
         sync::{
             Arc, RwLock,
             atomic::{AtomicU64, Ordering},
@@ -3594,50 +3593,52 @@ mod latency_awareness {
             let retry_period = self.retry_period;
 
             move |node| {
-                last_min_latency.load().map(|min_avg| match fast_enough(&node_avgs.read().unwrap(), node.host_id, exclusion_threshold, retry_period, minimum_measurements, min_avg) {
-                    FastEnough::Yes => true,
-                    FastEnough::No { average } => {
-                        trace!("Latency awareness: Penalising node {{address={}, datacenter={:?}, rack={:?}}} for being on average at least {} times slower (latency: {}ms) than the fastest ({}ms).",
-                                node.address, node.datacenter, node.rack, exclusion_threshold, average.as_millis(), min_avg.as_millis());
-                        false
-                    }
-                }).unwrap_or(true)
+                last_min_latency
+                    .load()
+                    .map(|min_avg| {
+                        fast_enough(
+                            &node_avgs.read().unwrap(),
+                            node,
+                            exclusion_threshold,
+                            retry_period,
+                            minimum_measurements,
+                            min_avg,
+                        )
+                    })
+                    .unwrap_or(true)
             }
         }
 
         pub(super) fn wrap<'a, FallbackPlanT: Iterator<Item = (NodeRef<'a>, Option<Shard>)>>(
-            &self,
+            &'a self,
             fallback: FallbackPlanT,
         ) -> impl Iterator<Item = (NodeRef<'a>, Option<Shard>)> + use<'a, FallbackPlanT> {
             let Some(min_avg_latency) = self.last_min_latency.load() else {
                 return Either::Left(fallback); // noop, as no latency data has been collected yet
             };
 
-            let average_latencies = self.node_avgs.read().unwrap();
-            let targets = fallback;
-
-            let (fast_targets, penalised_targets): (Vec<_>, Vec<_>) = targets.partition(|(node, _shard)|{
-                match fast_enough(
-                    average_latencies.deref(),
-                    node.host_id,
-                    self.exclusion_threshold,
-                    self.retry_period,
-                    self.minimum_measurements,
-                    min_avg_latency,
-                ) {
-                    FastEnough::Yes => true,
-                    FastEnough::No { average } => {
-                        trace!("Latency awareness: Penalising node {{address={}, datacenter={:?}, rack={:?}}} for being on average at least {} times slower (latency: {}ms) than the fastest ({}ms).",
-                                node.address, node.datacenter, node.rack, self.exclusion_threshold, average.as_millis(), min_avg_latency.as_millis());
-                        false
+            // A fallback plan is usually abandoned after its first few targets, so it is pulled
+            // only on demand. Penalised targets met on the way are buffered and yielded once
+            // the plan runs out. The minimum average is sampled once, here; each target's own
+            // average is read, under a short-lived lock, when the plan reaches that target.
+            let mut plan = fallback.fuse();
+            let mut penalised_targets = VecDeque::new();
+            Either::Right(std::iter::from_fn(move || {
+                for target in plan.by_ref() {
+                    if fast_enough(
+                        &self.node_avgs.read().unwrap(),
+                        target.0,
+                        self.exclusion_threshold,
+                        self.retry_period,
+                        self.minimum_measurements,
+                        min_avg_latency,
+                    ) {
+                        return Some(target);
                     }
+                    penalised_targets.push_back(target);
                 }
-            });
-
-            let skipping_penalised_targets_iterator =
-                fast_targets.into_iter().chain(penalised_targets);
-
-            Either::Right(skipping_penalised_targets_iterator)
+                penalised_targets.pop_front()
+            }))
         }
 
         pub(super) fn report_request(&self, node: &Node, latency: Duration) {
@@ -3959,34 +3960,36 @@ mod latency_awareness {
         }
     }
 
-    pub(super) enum FastEnough {
-        Yes,
-        No { average: Duration },
-    }
-
     pub(super) fn fast_enough(
         average_latencies: &HashMap<Uuid, RwLock<Option<TimestampedAverage>>>,
-        node: Uuid,
+        node: &Node,
         exclusion_threshold: f64,
         retry_period: Duration,
         minimum_measurements: usize,
         min_avg: Duration,
-    ) -> FastEnough {
+    ) -> bool {
         let Some(avg) = average_latencies
-            .get(&node)
+            .get(&node.host_id)
             .and_then(|avgs| *avgs.read().unwrap())
         else {
-            return FastEnough::Yes;
+            return true;
         };
         if avg.num_measures >= minimum_measurements
             && avg.timestamp.elapsed() < retry_period
             && avg.average.as_micros() as f64 > exclusion_threshold * min_avg.as_micros() as f64
         {
-            FastEnough::No {
-                average: avg.average,
-            }
+            trace!(
+                "Latency awareness: Penalising node {{address={}, datacenter={:?}, rack={:?}}} for being on average at least {} times slower (latency: {}ms) than the fastest ({}ms).",
+                node.address,
+                node.datacenter,
+                node.rack,
+                exclusion_threshold,
+                avg.average.as_millis(),
+                min_avg.as_millis()
+            );
+            false
         } else {
-            FastEnough::Yes
+            true
         }
     }
 
@@ -4014,6 +4017,7 @@ mod latency_awareness {
             routing::locator::test::{TABLE_INVALID, TABLE_NTS_RF_2, TABLE_NTS_RF_3},
             test_utils::setup_tracing,
         };
+        use std::cell::Cell;
         use tokio::time::Instant;
 
         trait DefaultPolicyTestExt {
@@ -4708,6 +4712,50 @@ mod latency_awareness {
                     &test.expected_groups,
                 );
             }
+        }
+
+        #[tokio::test]
+        async fn latency_awareness_wrap_puts_penalised_targets_last() {
+            setup_tracing();
+            let (policy, updater) = latency_aware_default_policy_with_explicit_updater();
+            let latency_awareness = policy.latency_awareness.as_ref().unwrap();
+            let cluster = tests::mock_cluster_state_for_token_unaware_tests().await;
+
+            let min_avg = Duration::from_millis(10);
+            let stats = |average| {
+                Some(TimestampedAverage {
+                    timestamp: Instant::now(),
+                    average,
+                    num_measures: latency_awareness.minimum_measurements,
+                })
+            };
+            // 2 is fast enough to make 1 penalised.
+            policy.set_nodes_latency_stats(
+                &cluster,
+                &[
+                    (
+                        1,
+                        stats(min_avg.mul_f64(latency_awareness.exclusion_threshold * 1.05)),
+                    ),
+                    (2, stats(min_avg)),
+                ],
+            );
+            updater.tick().await;
+
+            let mut nodes = cluster.get_nodes_info().iter().collect::<Vec<_>>();
+            nodes.sort_by_key(|node| node.address.port());
+            let pulled = Cell::new(0);
+            let plan = nodes
+                .into_iter()
+                .map(|node| (node, None))
+                .inspect(|_| pulled.set(pulled.get() + 1));
+            let mut wrapped = latency_awareness
+                .wrap(plan)
+                .map(|(node, _shard)| node.address.port());
+
+            assert_eq!(wrapped.next(), Some(2));
+            assert_eq!(pulled.get(), 2);
+            assert_eq!(wrapped.collect::<Vec<_>>(), [3, 4, 5, 1]);
         }
 
         #[test]
