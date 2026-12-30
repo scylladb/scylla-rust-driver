@@ -188,9 +188,10 @@ impl Context {
             });
         errors.extend(rename_flatten_errors);
 
-        // Check for name collisions
+        // Check for name collisions. Flattened fields have no columns of
+        // their own, so their names take no part.
         let mut used_names = HashMap::<String, &Field>::new();
-        for field in self.fields.iter() {
+        for field in self.fields.iter().filter(|f| !f.attrs.flatten) {
             let column_name = field.column_name();
             if let Some(other_field) = used_names.get(&column_name) {
                 let other_field_ident = &other_field.ident;
