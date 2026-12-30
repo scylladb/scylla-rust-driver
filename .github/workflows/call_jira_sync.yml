@@ -4,17 +4,18 @@ on:
   pull_request_target:
     types: [opened, edited, ready_for_review, review_requested, labeled, unlabeled, closed]
 
-permissions:
-  contents: read
-  pull-requests: write
-  issues: write
+permissions: {}
 
 # Holds the Jira secret and write tokens, so it must not restore caches.
 cache-mode: none
 
 jobs:
   jira-sync:
-    uses: scylladb/github-automation/.github/workflows/main_pr_events_jira_sync.yml@7fcfb39cf59fa94aead549482584fa5c17a1ff1a # main
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    uses: scylladb/github-automation/.github/workflows/main_pr_events_jira_sync.yml@2410a588eb604bcec7d8cb69e7f9adf23550ddff # main
     with:
       caller_action: ${{ github.event.action }}
     secrets:

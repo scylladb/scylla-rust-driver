@@ -12,10 +12,7 @@ on:
   issues:
     types: [opened, closed, reopened, milestoned, demilestoned]
 
-permissions:
-  contents: read
-  issues: write
-  pull-requests: read
+permissions: {}
 
 # The reusable workflow restores an npm cache while holding the Jira secret.
 # Unprivileged jobs running on main can write that cache, so don't restore it.
@@ -24,6 +21,10 @@ cache-mode: none
 jobs:
   sync-manual:
     if: github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
     uses: scylladb-actions/workflows/.github/workflows/milestone-sync-reusable.yml@ca30aab7856d06e65f7bf79071812addbc93e48d # main
     with:
       milestone: ${{ inputs.milestone }}
@@ -33,6 +34,10 @@ jobs:
 
   sync-automatic:
     if: github.event_name != 'workflow_dispatch'
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
     uses: scylladb-actions/workflows/.github/workflows/milestone-sync-reusable.yml@ca30aab7856d06e65f7bf79071812addbc93e48d # main
     with:
       config-path: milestone-sync/config.yaml

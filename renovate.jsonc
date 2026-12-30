@@ -20,7 +20,7 @@
     "prBodyDefinitions": {
         "Release notes": "{{#each releases}}{{#if releaseNotes.url}}[{{{version}}}]({{{releaseNotes.url}}}) {{/if}}{{/each}}"
     },
-    "description": "Global branch-creation cadence: Renovate may only open update branches on Saturdays. Individual deps can be slowed down further with a per-package `schedule` below.",
+    "description": "Global branch-creation cadence: by default, Renovate may only open update branches on Saturdays. `scylladb/**` actions and shared workflows can update at any time. Individual deps can be slowed down further with a per-package `schedule` below.",
     // See https://crontab.cronhub.io/ for cheatsheet on crontab syntax and translation to natural language.
     "schedule": [
         "* * * * 6"
@@ -80,16 +80,18 @@
                 "github-actions"
             ],
             "pinDigests": true,
-            "minimumReleaseAge": "90 days"
+            "minimumReleaseAge": "60 days"
         },
         {
-            "description": "Skip wait period for scylladb actions. This is generally a no-op, because minimumReleaseAge doesn't work for pure hashes on branches - it needs releases. Keeping it here in case this changes in the future.",
+            "description": "Our own actions and shared workflows: no wait and no schedule. Their pins follow a branch, so each new commit would restart the wait.",
             "matchManagers": [
                 "github-actions"
             ],
             "matchPackageNames": [
-                "/^scylladb-actions\\//",
-                "/^scylladb\\//"
+                "scylladb/**"
+            ],
+            "schedule": [
+                "at any time"
             ],
             "minimumReleaseAge": null
         },

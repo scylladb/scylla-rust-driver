@@ -28,6 +28,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # nightly is required so cargo-llvm-cov can instrument doctests (its
       # doctest coverage support is nightly-only); the rest of this repo's CI
       # keeps using stable, this job is the only one that needs nightly.
