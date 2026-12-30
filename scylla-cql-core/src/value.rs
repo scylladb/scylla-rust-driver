@@ -1368,7 +1368,8 @@ impl CqlValue {
 impl std::fmt::Display for CqlValue {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         use crate::pretty::{
-            CqlStringLiteralDisplayer, HexBytes, MaybeNullDisplayer, PairDisplayer,
+            CqlIdentifierDisplayer, CqlStringLiteralDisplayer, HexBytes, MaybeNullDisplayer,
+            PairDisplayer,
         };
 
         match self {
@@ -1461,7 +1462,9 @@ impl std::fmt::Display for CqlValue {
                 f.write_str("{")?;
                 fields
                     .iter()
-                    .map(|(k, v)| PairDisplayer(k, MaybeNullDisplayer(v.as_ref())))
+                    .map(|(k, v)| {
+                        PairDisplayer(CqlIdentifierDisplayer(k), MaybeNullDisplayer(v.as_ref()))
+                    })
                     .safe_format(",")
                     .fmt(f)?;
                 f.write_str("}")?;
@@ -1632,6 +1635,25 @@ mod tests {
                 }
             ),
             "{foo:123,bar:321}"
+        );
+    }
+
+    #[test]
+    fn udt_field_names_are_quoted_where_needed() {
+        let fields = vec![
+            ("MixedCase".to_owned(), Some(CqlValue::Int(1))),
+            ("a\"b".to_owned(), Some(CqlValue::Int(2))),
+            ("select".to_owned(), None),
+            ("false".to_owned(), Some(CqlValue::Int(3))),
+        ];
+        let value = CqlValue::UserDefinedType {
+            keyspace: "ks".to_owned(),
+            name: "typ".to_owned(),
+            fields,
+        };
+        assert_eq!(
+            value.to_string(),
+            r#"{"MixedCase":1,"a""b":2,"select":null,"false":3}"#
         );
     }
 

@@ -4,6 +4,8 @@ use std::sync::Arc;
 
 use itertools::Itertools as _;
 use scylla::{
+    DeserializeValue, SerializeValue,
+    client::session::Session,
     cluster::metadata::{CollectionType, ColumnKind, ColumnType, NativeType, UserDefinedType},
     value::Row,
 };
@@ -298,6 +300,101 @@ async fn test_user_defined_types_in_metadata() {
     let type_c = &user_defined_types["type_c"];
 
     assert_eq!(*type_c, udt_type_c_def(&ks));
+
+    session.ddl(format!("DROP KEYSPACE {ks}")).await.unwrap();
+}
+
+// The server quotes these UDT names in type strings.
+// Regression test for https://github.com/scylladb/scylla-rust-driver/issues/2213.
+#[tokio::test]
+async fn test_quoted_udt_names_in_metadata() {
+    setup_tracing();
+    let session = create_new_session_builder().build().await.unwrap();
+    let ks = unique_keyspace_name();
+
+    session
+        .ddl(format!("CREATE KEYSPACE {ks} WITH REPLICATION = {{'class' : 'NetworkTopologyStrategy', 'replication_factor' : 1}}"))
+        .await
+        .unwrap();
+    session.use_keyspace(&ks, false).await.unwrap();
+
+    session
+        .ddl(r#"CREATE TYPE "MixedCase" (x int)"#)
+        .await
+        .unwrap();
+    session
+        .ddl(r#"CREATE TYPE "a""b,<c>" (y int)"#)
+        .await
+        .unwrap();
+    session
+        .ddl(r#"CREATE TYPE wrapper (inner frozen<"a""b,<c>">)"#)
+        .await
+        .unwrap();
+    session
+        .ddl(
+            r#"CREATE TABLE t (pk int PRIMARY KEY, m frozen<"MixedCase">,
+                l list<frozen<"MixedCase">>, w frozen<wrapper>)"#,
+        )
+        .await
+        .unwrap();
+
+    let udt = |name: &str, field: &str, typ| {
+        Arc::new(UserDefinedType {
+            name: name.to_owned().into(),
+            keyspace: ks.clone().into(),
+            field_types: vec![(field.to_owned().into(), typ)],
+        })
+    };
+    let frozen_udt = |definition| ColumnType::UserDefinedType {
+        frozen: true,
+        definition,
+    };
+    let mixed_case = udt("MixedCase", "x", ColumnType::Native(NativeType::Int));
+    let quote_comma = udt("a\"b,<c>", "y", ColumnType::Native(NativeType::Int));
+    let wrapper = udt("wrapper", "inner", frozen_udt(quote_comma));
+
+    let assert_metadata = |session: &Session| {
+        let cluster_state = session.get_cluster_state();
+        let keyspace = cluster_state.get_keyspace(&ks).unwrap();
+        assert_eq!(keyspace.user_defined_types["MixedCase"], mixed_case);
+        assert_eq!(keyspace.user_defined_types["wrapper"], wrapper);
+
+        let columns = &keyspace.tables["t"].columns;
+        assert_eq!(columns["m"].typ, frozen_udt(Arc::clone(&mixed_case)));
+        assert_eq!(
+            columns["l"].typ,
+            ColumnType::Collection {
+                frozen: false,
+                typ: CollectionType::List(Box::new(frozen_udt(Arc::clone(&mixed_case)))),
+            }
+        );
+        assert_eq!(columns["w"].typ, frozen_udt(Arc::clone(&wrapper)));
+    };
+    // Metadata refreshed after the schema changes.
+    assert_metadata(&session);
+    // Metadata fetched when a session is created.
+    assert_metadata(&create_new_session_builder().build().await.unwrap());
+
+    #[derive(SerializeValue, DeserializeValue, Debug, PartialEq)]
+    struct MixedCase {
+        x: i32,
+    }
+    session
+        .query_unpaged(
+            "INSERT INTO t (pk, m) VALUES (0, ?)",
+            (MixedCase { x: 42 },),
+        )
+        .await
+        .unwrap();
+    let (m,) = session
+        .query_unpaged("SELECT m FROM t WHERE pk = 0", ())
+        .await
+        .unwrap()
+        .into_rows_result()
+        .unwrap()
+        .single_row::<(MixedCase,)>()
+        .unwrap();
+    assert_eq!(m, MixedCase { x: 42 });
 
     session.ddl(format!("DROP KEYSPACE {ks}")).await.unwrap();
 }
