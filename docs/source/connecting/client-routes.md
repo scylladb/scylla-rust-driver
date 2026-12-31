@@ -13,11 +13,13 @@ In a Client Routes setup:
 
 1. Each proxy endpoint is identified by a **connection ID** —  a string that the cloud
    infrastructure assigns to a particular PrivateLink / Private Service Connect connection.
-2. On session startup, as well as on each metadata refresh, the driver queries `system.client_routes`
-   to discover which (address, port) pair to use for each cluster node, filtering by the configured
-   connection IDs.
-3. The driver subscribes to `CLIENT_ROUTES_CHANGE` events so it can update routing
-   information without a full metadata refresh when the table contents change.
+2. On session startup, the driver queries `system.client_routes` to discover which (address, port)
+   pair to use for each cluster node, filtering by the configured connection IDs.
+3. The driver subscribes to `CLIENT_ROUTES_CHANGE` events. When the server reports a change,
+   the driver reads the affected routes again and updates its routing.
+4. The driver also reads all routes again on each full metadata refresh. For example, this happens
+   when it opens a new control connection, because it can miss events while it has none.
+   By default, the periodic metadata refresh is not a full one, so it does not read the routes.
 
 ### Limitations
 
