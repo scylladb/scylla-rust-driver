@@ -51,6 +51,33 @@ mod row {
 
     /// ```compile_fail
     ///
+    /// #[derive(scylla_macros::SerializeRow)]
+    /// #[scylla(crate = scylla_cql_core, transparent)]
+    /// struct TestRow {}
+    /// ```
+    fn _test_struct_serialization_transparent_requires_one_field() {}
+
+    /// ```compile_fail
+    ///
+    /// #[derive(scylla_macros::SerializeRow)]
+    /// #[scylla(crate = scylla_cql_core, transparent, flavor = "enforce_order")]
+    /// struct TestRow((i32,));
+    /// ```
+    fn _test_struct_serialization_transparent_conflicts_with_flavor() {}
+
+    /// ```compile_fail
+    ///
+    /// #[derive(scylla_macros::SerializeRow)]
+    /// #[scylla(crate = scylla_cql_core, transparent)]
+    /// struct TestRow {
+    ///     #[scylla(flatten)]
+    ///     a: (i32,),
+    /// }
+    /// ```
+    fn _test_struct_serialization_transparent_conflicts_with_field_attributes() {}
+
+    /// ```compile_fail
+    ///
     /// #[derive(scylla_macros::DeserializeRow)]
     /// #[scylla(crate = scylla_cql_core, skip_name_checks)]
     /// struct TestRow {}
@@ -92,6 +119,33 @@ mod row {
     /// }
     /// ```
     fn _test_struct_deserialization_rename_collision_with_another_rename() {}
+
+    /// ```compile_fail
+    ///
+    /// #[derive(scylla_macros::DeserializeRow)]
+    /// #[scylla(crate = scylla_cql_core, transparent)]
+    /// struct TestRow(i32, i32);
+    /// ```
+    fn _test_struct_deserialization_transparent_requires_one_field() {}
+
+    /// ```compile_fail
+    ///
+    /// #[derive(scylla_macros::DeserializeRow)]
+    /// #[scylla(crate = scylla_cql_core, transparent, flavor = "enforce_order")]
+    /// struct TestRow((i32,));
+    /// ```
+    fn _test_struct_deserialization_transparent_conflicts_with_flavor() {}
+
+    /// ```compile_fail
+    ///
+    /// #[derive(scylla_macros::DeserializeRow)]
+    /// #[scylla(crate = scylla_cql_core, transparent)]
+    /// struct TestRow {
+    ///     #[scylla(rename = "b")]
+    ///     a: (i32,),
+    /// }
+    /// ```
+    fn _test_struct_deserialization_transparent_conflicts_with_field_attributes() {}
 }
 
 mod value {
@@ -195,6 +249,51 @@ mod value {
 
     /// ```compile_fail
     ///
+    /// #[derive(scylla_macros::SerializeValue)]
+    /// #[scylla(crate = scylla_cql_core, transparent)]
+    /// struct TestUdt(i32, i32);
+    /// ```
+    fn _test_serialization_transparent_requires_one_field() {}
+
+    /// ```compile_fail
+    ///
+    /// #[derive(scylla_macros::SerializeValue)]
+    /// #[scylla(crate = scylla_cql_core, transparent)]
+    /// enum TestUdt {
+    ///     A(i32),
+    /// }
+    /// ```
+    fn _test_serialization_transparent_requires_struct() {}
+
+    /// ```compile_fail
+    ///
+    /// #[derive(scylla_macros::SerializeValue)]
+    /// #[scylla(crate = scylla_cql_core, transparent, flavor = "match_by_name")]
+    /// struct TestUdt(i32);
+    /// ```
+    fn _test_serialization_transparent_conflicts_with_flavor() {}
+
+    /// ```compile_fail
+    ///
+    /// #[derive(scylla_macros::SerializeValue)]
+    /// #[scylla(crate = scylla_cql_core, transparent, forbid_excess_udt_fields)]
+    /// struct TestUdt(i32);
+    /// ```
+    fn _test_serialization_transparent_conflicts_with_forbid_excess_udt_fields() {}
+
+    /// ```compile_fail
+    ///
+    /// #[derive(scylla_macros::SerializeValue)]
+    /// #[scylla(crate = scylla_cql_core, transparent)]
+    /// struct TestUdt {
+    ///     #[scylla(allow_missing)]
+    ///     a: i32,
+    /// }
+    /// ```
+    fn _test_serialization_transparent_conflicts_with_field_attributes() {}
+
+    /// ```compile_fail
+    ///
     /// #[derive(scylla_macros::DeserializeValue)]
     /// #[scylla(crate = scylla_cql_core, skip_name_checks)]
     /// struct TestUdt {}
@@ -263,4 +362,42 @@ mod value {
     /// }
     /// ```
     fn _test_deserialization_udt_unordered_flavour_no_limitations_on_allow_missing() {}
+
+    /// ```compile_fail
+    ///
+    /// #[derive(scylla_macros::DeserializeValue)]
+    /// #[scylla(crate = scylla_cql_core, transparent)]
+    /// struct TestUdt {
+    ///     a: i32,
+    ///     b: i32,
+    /// }
+    /// ```
+    fn _test_deserialization_transparent_requires_one_field() {}
+
+    /// ```compile_fail
+    ///
+    /// #[derive(scylla_macros::DeserializeValue)]
+    /// #[scylla(crate = scylla_cql_core, transparent, flavor = "enforce_order")]
+    /// struct TestUdt(i32);
+    /// ```
+    fn _test_deserialization_transparent_conflicts_with_flavor() {}
+
+    /// ```compile_fail
+    ///
+    /// #[derive(scylla_macros::DeserializeValue)]
+    /// #[scylla(crate = scylla_cql_core, transparent, forbid_excess_udt_fields)]
+    /// struct TestUdt(i32);
+    /// ```
+    fn _test_deserialization_transparent_conflicts_with_forbid_excess_udt_fields() {}
+
+    /// ```compile_fail
+    ///
+    /// #[derive(scylla_macros::DeserializeValue)]
+    /// #[scylla(crate = scylla_cql_core, transparent)]
+    /// struct TestUdt {
+    ///     #[scylla(default_when_null)]
+    ///     a: i32,
+    /// }
+    /// ```
+    fn _test_deserialization_transparent_conflicts_with_field_attributes() {}
 }

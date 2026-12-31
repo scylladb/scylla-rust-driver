@@ -25,6 +25,7 @@ use proc_macro::TokenStream;
 
 mod generics;
 mod parser;
+mod transparent;
 
 // Flavor of serialization/deserialization macros ({De,S}erialize{Value,Row}).
 #[derive(Copy, Clone, PartialEq, Eq, Default)]
@@ -49,7 +50,7 @@ mod serialize;
 /// Derive macro for the [`SerializeValue`](./serialize/value/trait.SerializeValue.html) trait
 /// which serializes given Rust structure as a User Defined Type (UDT).
 ///
-/// At the moment, only structs with named fields are supported.
+/// At the moment, only structs with named fields are supported (unless `transparent` is used).
 ///
 /// Serialization will fail if there are some fields in the Rust struct that don't match
 /// to any of the UDT fields.
@@ -144,6 +145,21 @@ mod serialize;
 /// Forces Rust struct to have all the fields present in UDT, otherwise
 /// serialization fails.
 ///
+/// `#[scylla(transparent)]`
+///
+/// Serializes the struct in the same way as its only field, so that newtype
+/// wrappers don't need a hand-written implementation. The struct must have
+/// exactly one field, and no other struct or field attributes are allowed,
+/// except for `crate`. Built-in errors returned by the field name the struct
+/// as the Rust type.
+///
+/// ```rust
+/// # use scylla::SerializeValue;
+/// #[derive(SerializeValue)]
+/// #[scylla(transparent)]
+/// struct UserId(i32); // Serialized as a CQL `int`.
+/// ```
+///
 /// # Field attributes
 ///
 /// `#[scylla(rename = "name_in_the_udt")]`
@@ -182,7 +198,7 @@ pub fn serialize_value_derive(tokens_input: TokenStream) -> TokenStream {
 /// Derive macro for the [`SerializeRow`](./serialize/row/trait.SerializeRow.html) trait
 /// which serializes given Rust structure into bind markers for a CQL statement.
 ///
-/// At the moment, only structs with named fields are supported.
+/// At the moment, only structs with named fields are supported (unless `transparent` is used).
 ///
 /// Serialization will fail if there are some bind markers/columns in the statement
 /// that don't match to any of the Rust struct fields, _or vice versa_.
@@ -264,6 +280,22 @@ pub fn serialize_value_derive(tokens_input: TokenStream) -> TokenStream {
 /// OK if i-th Rust struct field has a different name than the column / bind
 /// marker. The values are still being type-checked.
 ///
+/// `#[scylla(transparent)]`
+///
+/// Serializes the struct in the same way as its only field, which must
+/// implement `SerializeRow` itself, so that newtype wrappers don't need
+/// a hand-written implementation. The struct must have exactly one field,
+/// and no other struct or field attributes are allowed, except for `crate`.
+/// Built-in errors returned by the field name the struct as the Rust type.
+/// The struct can be flattened into another struct if its field can be.
+///
+/// ```rust
+/// # use scylla::SerializeRow;
+/// #[derive(SerializeRow)]
+/// #[scylla(transparent)]
+/// struct User((i32, String)); // Serialized as an `int` and a `text` value.
+/// ```
+///
 /// # Field attributes
 ///
 /// `#[scylla(rename = "column_or_bind_marker_name")]`
@@ -313,9 +345,10 @@ mod deserialize;
 
 /// Derive macro for the [`DeserializeRow`](./deserialize/row/trait.DeserializeRow.html)
 /// trait that generates an implementation which deserializes a row with
-/// a similar layout to the Rust struct.
+/// a similar layout to the Rust struct, or in the same way as the struct's
+/// only field if the `transparent` attribute is given.
 ///
-/// At the moment, only structs with named fields are supported.
+/// At the moment, only structs with named fields are supported (unless `transparent` is used).
 ///
 /// This macro properly supports structs with lifetimes, meaning that you can
 /// deserialize columns that borrow memory from the serialized response.
@@ -413,6 +446,21 @@ mod deserialize;
 /// column into the first field, second column into the second field and so on.
 /// It will still still verify that the column types and field types match.
 ///
+/// `#[scylla(transparent)]`
+///
+/// Deserializes the struct in the same way as its only field, which must
+/// implement `DeserializeRow` itself, so that newtype wrappers don't need
+/// a hand-written implementation. The struct must have exactly one field,
+/// and no other struct or field attributes are allowed, except for `crate`.
+/// Built-in errors returned by the field name the struct as the Rust type.
+///
+/// ```rust
+/// # use scylla::DeserializeRow;
+/// #[derive(DeserializeRow)]
+/// #[scylla(transparent)]
+/// struct User((i32, String)); // Deserialized from an `int` and a `text` column.
+/// ```
+///
 /// ## Field attributes
 ///
 /// `#[scylla(skip)]`
@@ -458,9 +506,10 @@ pub fn deserialize_row_derive(tokens_input: TokenStream) -> TokenStream {
 
 /// Derive macro for the [`DeserializeValue`](./deserialize/value/trait.DeserializeValue.html)
 /// trait that generates an implementation which deserializes a User Defined Type
-/// with the same layout as the Rust struct.
+/// with the same layout as the Rust struct, or the struct's only field if
+/// the `transparent` attribute is given.
 ///
-/// At the moment, only structs with named fields are supported.
+/// At the moment, only structs with named fields are supported (unless `transparent` is used).
 ///
 /// This macro properly supports structs with lifetimes, meaning that you can
 /// deserialize UDTs with fields that borrow memory from the serialized response.
@@ -553,6 +602,21 @@ pub fn deserialize_row_derive(tokens_input: TokenStream) -> TokenStream {
 /// UDT fields anywhere.
 /// If more strictness is desired, this flag makes sure that no excess fields
 /// are present and forces error in case there are some.
+///
+/// `#[scylla(transparent)]`
+///
+/// Deserializes the struct in the same way as its only field, so that newtype
+/// wrappers don't need a hand-written implementation. The struct must have
+/// exactly one field, and no other struct or field attributes are allowed,
+/// except for `crate`. Built-in errors returned by the field name the struct
+/// as the Rust type.
+///
+/// ```rust
+/// # use scylla::DeserializeValue;
+/// #[derive(DeserializeValue)]
+/// #[scylla(transparent)]
+/// struct UserId(i32); // Deserialized from a CQL `int`.
+/// ```
 ///
 /// ## Field attributes
 ///
